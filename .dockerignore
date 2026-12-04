@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+**/dist
+media
+reports
+research_notes
+.git
+.github
+.claude
+*.pdf
+*.md

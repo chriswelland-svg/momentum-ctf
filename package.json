@@ -8,7 +8,9 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @game/client",
+    "dev:server": "npm run dev -w @game/server",
     "build": "npm run build -w @game/client",
+    "start": "npm run start -w @game/server",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc -p tsconfig.json --noEmit",

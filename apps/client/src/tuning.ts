@@ -13,10 +13,22 @@ export interface RenderSettings {
  * through sim.setFeel so existing contacts pick it up. "Copy feel JSON" exports the
  * values so a tuning session can become a reviewed change to feel.ts.
  */
-export function buildTuning(sim: Sim, camera: CameraSettings, render: RenderSettings, onShadows: () => void): GUI {
-  const gui = new GUI({ title: 'Feel Lab tuning' });
+export function buildTuning(
+  sim: Sim,
+  camera: CameraSettings,
+  render: RenderSettings,
+  onShadows: () => void,
+  opts: { editFeel: boolean },
+): GUI {
+  const gui = new GUI({ title: opts.editFeel ? 'Feel Lab tuning' : 'Settings' });
   const push = () => sim.setFeel({});
+  // Online, the server owns the feel: editing it locally would only cause mispredictions.
+  if (opts.editFeel) addFeelControls(gui, sim, push);
+  addViewControls(gui, camera, render, onShadows);
+  return gui;
+}
 
+function addFeelControls(gui: GUI, sim: Sim, push: () => void): void {
   const move = gui.addFolder('Movement');
   move.add(sim.feel, 'accel', 0.005, 0.08, 0.001).name('accel (m/s per tick)');
   move.add(sim.feel, 'topSpeed', 1, 6, 0.05).name('top speed (m/s, per axis)');
@@ -35,6 +47,22 @@ export function buildTuning(sim: Sim, camera: CameraSettings, render: RenderSett
   col.add(sim.feel, 'angularDamping', 0, 3, 0.01).name('spin damping');
   col.close();
 
+  gui.add(
+    {
+      reset: () => {
+        sim.setFeel({ ...DEFAULT_FEEL });
+        gui.controllersRecursive().forEach((c) => c.updateDisplay());
+      },
+    },
+    'reset',
+  ).name('↺ Reset feel to spec');
+  gui.add(
+    { copy: () => void navigator.clipboard?.writeText(JSON.stringify(sim.feel, null, 2)) },
+    'copy',
+  ).name('⧉ Copy feel JSON');
+}
+
+function addViewControls(gui: GUI, camera: CameraSettings, render: RenderSettings, onShadows: () => void): void {
   const cam = gui.addFolder('Camera');
   cam.add(camera, 'view', { 'Third person (V)': 'third', 'Overhead (V)': 'overhead' }).name('view').listen();
 
@@ -59,20 +87,4 @@ export function buildTuning(sim: Sim, camera: CameraSettings, render: RenderSett
   ren.add(render, 'shadows').onChange(onShadows);
   ren.add(render, 'trails').name('speed trails');
   ren.close();
-
-  gui.add(
-    {
-      reset: () => {
-        sim.setFeel({ ...DEFAULT_FEEL });
-        gui.controllersRecursive().forEach((c) => c.updateDisplay());
-      },
-    },
-    'reset',
-  ).name('↺ Reset feel to spec');
-  gui.add(
-    { copy: () => void navigator.clipboard?.writeText(JSON.stringify(sim.feel, null, 2)) },
-    'copy',
-  ).name('⧉ Copy feel JSON');
-
-  return gui;
 }

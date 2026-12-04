@@ -13,6 +13,7 @@ export const PALETTE = {
   wallSide: 0x323a4c,
   red: 0xe0483f,
   blue: 0x3d86e8,
+  neutral: 0x9aa3b2,
   boost: 0xffc93c,
 } as const;
 

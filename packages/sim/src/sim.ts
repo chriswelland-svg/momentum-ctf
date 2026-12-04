@@ -3,7 +3,8 @@ import { BALL_RADIUS, DEFAULT_FEEL, DT, TILE, type Feel } from './feel.ts';
 import { Tile, tileAt, tileCenter, type MapData, type TileCoord } from './map.ts';
 import { buildWalls, type BodyTag } from './physics.ts';
 
-export type Team = 'red' | 'blue';
+/** 'neutral' is for practice balls: no team tiles, belongs to nobody. */
+export type Team = 'red' | 'blue' | 'neutral';
 export type Axis = -1 | 0 | 1;
 
 /** Everything a player can do: one direction per axis. */
@@ -83,8 +84,11 @@ export class Sim {
     this.world.on('begin-contact', (c) => this.onBeginContact(c));
   }
 
-  addBall(team: Team, x: number, y: number): Ball {
-    const id = this.nextBallId++;
+  /** Adds a ball. Pass `id` to mirror a ball the server created (client prediction). */
+  addBall(team: Team, x: number, y: number, id?: number): Ball {
+    if (id !== undefined && this.ballsById.has(id)) throw new Error(`ball ${id} already exists`);
+    if (id === undefined) id = this.nextBallId++;
+    else this.nextBallId = Math.max(this.nextBallId, id + 1);
     const tag: BodyTag = { kind: 'ball', ballId: id };
     const body = this.world.createBody({
       type: 'dynamic',
@@ -116,6 +120,15 @@ export class Sim {
     return this.ballsById.get(id);
   }
 
+  /** Removes a ball (e.g. a player left). */
+  removeBall(id: number): void {
+    const ball = this.ballsById.get(id);
+    if (!ball) return;
+    this.world.destroyBody(ball.body);
+    this.ballsById.delete(id);
+    this.balls.splice(this.balls.indexOf(ball), 1);
+  }
+
   /** Teleport a ball and stop it dead. */
   resetBall(id: number, x: number, y: number): void {
     const ball = this.ballsById.get(id);
@@ -135,6 +148,15 @@ export class Sim {
 
   setBallVelocity(id: number, vx: number, vy: number): void {
     this.ballsById.get(id)?.body.setLinearVelocity(Vec2(vx, vy));
+  }
+
+  /** Overwrite a ball's full physical state (used when applying server snapshots). */
+  setBallState(id: number, s: BallState): void {
+    const ball = this.ballsById.get(id);
+    if (!ball) return;
+    ball.body.setTransform(Vec2(s.x, s.y), s.angle);
+    ball.body.setLinearVelocity(Vec2(s.vx, s.vy));
+    ball.body.setAngularVelocity(s.av);
   }
 
   /**
@@ -212,9 +234,7 @@ export class Sim {
     for (const bs of s.balls) {
       const ball = this.ballsById.get(bs.id);
       if (!ball) continue;
-      ball.body.setTransform(Vec2(bs.x, bs.y), bs.angle);
-      ball.body.setLinearVelocity(Vec2(bs.vx, bs.vy));
-      ball.body.setAngularVelocity(bs.av);
+      this.setBallState(bs.id, bs);
       ball.grip = bs.grip;
       ball.carrying = bs.carrying;
     }
@@ -249,6 +269,7 @@ export class Sim {
 
   /** Team tiles are 1-tile square sensors: any overlap with the ball counts. */
   private touchesOwnTeamTile(ball: Ball): boolean {
+    if (ball.team === 'neutral') return false;
     const own = ball.team === 'red' ? Tile.RedTile : Tile.BlueTile;
     const p = ball.body.getPosition();
     const col = Math.floor(p.x / TILE);

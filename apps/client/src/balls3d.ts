@@ -22,7 +22,7 @@ export class BallView {
   private squash = 0;
 
   constructor(team: Team, isPlayer: boolean) {
-    const color = team === 'red' ? PALETTE.red : PALETTE.blue;
+    const color = team === 'red' ? PALETTE.red : team === 'blue' ? PALETTE.blue : PALETTE.neutral;
     this.sphere = new THREE.Mesh(
       new THREE.SphereGeometry(R, 40, 24),
       new THREE.MeshStandardMaterial({ map: ballTexture(color), roughness: 0.35, metalness: 0.05 }),
@@ -83,6 +83,18 @@ export class BallView {
   /** Forget the last position (after a teleport) so it doesn't spin wildly. */
   resetMotion(): void {
     this.lastX = NaN;
+  }
+
+  dispose(): void {
+    this.group.removeFromParent();
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.geometry.dispose();
+        const m = o.material as THREE.MeshStandardMaterial;
+        m.map?.dispose();
+        m.dispose();
+      }
+    });
   }
 }
 
