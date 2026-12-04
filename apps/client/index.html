@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Feel Lab — Phase 1</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <div id="hud">
+      <pre id="stats"></pre>
+      <canvas id="graph" width="360" height="140"></canvas>
+      <pre id="help">
+Arrows / WASD  move
+R  reset to spawn      B  reset practice balls
+V  view: third person ↔ overhead
+C  overhead: perspective ↔ ortho
+G  toggle Grip         I  interpolation
+H  hide/show HUD</pre>
+    </div>
+    <div id="error" hidden></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

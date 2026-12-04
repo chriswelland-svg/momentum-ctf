@@ -1,0 +1,60 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #0b0f17;
+  color: #d8dee9;
+  font: 12px/1.35 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+#app canvas {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+#hud.hidden {
+  display: none;
+}
+
+#stats,
+#help,
+#graph {
+  position: fixed;
+  margin: 0;
+  padding: 8px 10px;
+  background: rgba(10, 14, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 6px;
+  pointer-events: none;
+  white-space: pre;
+}
+
+#stats {
+  top: 10px;
+  left: 10px;
+  min-width: 260px;
+}
+
+#graph {
+  left: 10px;
+  bottom: 10px;
+  padding: 0;
+}
+
+#help {
+  right: 10px;
+  bottom: 10px;
+  color: #9aa5b8;
+}
+
+#error {
+  position: fixed;
+  inset: 20px;
+  padding: 16px;
+  background: #2a1114;
+  border: 1px solid #d9443f;
+  border-radius: 8px;
+  white-space: pre-wrap;
+}
