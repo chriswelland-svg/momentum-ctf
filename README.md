@@ -18,7 +18,7 @@ Open **http://localhost:8080**. Every browser window that opens it joins the sam
 
 ### With friends on the same Wi-Fi
 
-Run `npm start` as above. The server prints a line like `Same network? Friends can join at: http://192.168.1.213:8080`; send them that link. The first time, Windows may ask whether Node.js can use the network: allow it on **private** networks.
+Run `npm start` as above. The server prints a line like `Same network? Friends can join at: http://192.168.1.50:8080`; send them that link. The first time, Windows may ask whether Node.js can use the network: allow it on **private** networks.
 
 ### With friends anywhere (quick, while your PC is on)
 
@@ -47,7 +47,7 @@ Two terminals: `npm run dev:server` (game server on 8080, restarts on changes) a
 | Option | Effect |
 |---|---|
 | `?online` / `?offline` | force multiplayer or practice mode |
-| `?name=Chris` | your player name (remembered) |
+| `?name=Alex` | your player name (remembered) |
 | `?server=wss://host/ws` | connect to a different game server |
 | `?view=overhead`, `?cam=ortho` | start in the overhead view / orthographic camera |
 | `?webgl` | force the WebGL2 renderer |
