@@ -5,20 +5,69 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · Research: [reports/Tag
 
 You need [Node.js](https://nodejs.org) 22.18 or newer. First time only: `npm install`.
 
-## Play
+## How it runs
 
-### Multiplayer on your own computer (the normal way)
+**The server does all the work.** It simulates the game, draws every player's 3D view and streams it to them as video. The browser only sends key presses and shows the video, so any laptop or tablet with a keyboard can play. The machine you host on does need some muscle; see [What the server needs](#what-the-server-needs).
+
+## Host it with Portainer
+
+1. In Portainer open your environment, then **Stacks → Add stack**. Name it `momentum-ctf`.
+2. Under **Build method** choose **Repository** and fill in:
+   - **Repository URL:** `https://github.com/chriswelland-svg/momentum-ctf`
+   - **Repository reference:** the branch to run, for example `refs/heads/main`
+   - **Compose path:** `docker-compose.yml`
+3. Press **Deploy the stack**. The first time takes several minutes while it builds the image.
+4. When the container shows **healthy**, open `http://<your server's address>:8080`. Everyone who opens it joins the same game.
+
+To update later, open the stack and use **Pull and redeploy** (turn on rebuilding the image if Portainer offers it). Players reconnect by themselves.
+
+This needs a Docker Standalone environment, because Docker Swarm can't build images from a repository. Without Portainer, `docker compose up -d --build` in this folder does the same.
+
+### Settings
+
+Set these under **Environment variables** on the stack page. All are optional.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HOST_PORT` | `8080` | port to open on your server |
+| `RENDER_WIDTH`, `RENDER_HEIGHT` | `1280`, `720` | largest picture size, up to 1920 × 1080 |
+| `RENDER_FPS` | `30` | pictures per second, up to 60 |
+| `RENDER_QUALITY` | `auto` | `high` (smooth edges, shiny materials), `low`, or `auto`: high with a graphics card, low without |
+| `VIDEO_KBPS` | `4000` | video bandwidth per player on https and localhost |
+
+### Use a graphics card (Intel or AMD)
+
+1. On the server run `stat -c %g /dev/dri/renderD128` and note the number.
+2. On the stack page add `docker-compose.gpu.yml` under **Additional paths**, and set the environment variable `RENDER_GID` to that number.
+3. After deploying, the container log says what it draws on: `Renderer ready: … on ANGLE (Intel, …)`. If it says `llvmpipe`, it is still using the CPU.
+
+### What the server needs
+
+Drawing happens once per player, so players add up. A graphics card should carry many more players than the numbers below, though that hasn't been measured yet. Measured on a 4-core cloud machine **without** a graphics card, at the default 1280 × 720 and 30 fps:
+
+| Players | Picture | Frame rate | Key press to picture (local) |
+|---|---|---|---|
+| 1 | 1280 × 720 | 30 fps | about 80 ms |
+| 2 | 960 × 540 | 30 fps | about 50 ms |
+| 4 | 640 × 360 | 30 fps | about 90 ms |
+| 8 | 640 × 360 | 16 fps | about 200 ms |
+
+When the server can't keep up it lowers the picture size (to 75%, then 50%) to keep the motion smooth, and tries the full size again later. The HUD shows the current size and frame rate.
+
+### Playing over the internet
+
+Put the game behind https with your usual reverse proxy (Nginx Proxy Manager, Traefik, Caddy) and turn on WebSocket support for it. Besides being safer, https matters for bandwidth: browsers only allow real video decoding (vp8) on https or localhost pages. A plain `http://` address gets a series of JPEG pictures instead, up to about 10 Mbit/s per player, which is fine at home but heavy over the internet. There is no login: anyone with the address can join, up to 16 players.
+
+## Run it without Docker
+
+You need [Node.js](https://nodejs.org) 22.18 or newer and Chrome, Edge or Chromium on the computer that hosts. First time only: `npm install`.
 
 ```powershell
 npm run build
 npm start
 ```
 
-Open **http://localhost:8080**. Every browser window that opens it joins the same game, and teams balance automatically. Open two windows to try it yourself.
-
-### With friends on the same Wi-Fi
-
-Run `npm start` as above. The server prints a line like `Same network? Friends can join at: http://192.168.1.50:8080`; send them that link. The first time, Windows may ask whether Node.js can use the network: allow it on **private** networks.
+Open **http://localhost:8080**. Every browser window that opens it joins the same game, and teams balance automatically. The server also prints the address for friends on the same Wi-Fi. The first time, Windows may ask whether Node.js can use the network: allow it on **private** networks.
 
 ### With friends anywhere (quick, while your PC is on)
 
@@ -30,45 +79,37 @@ cloudflared tunnel --url http://localhost:8080
 
 Share the `https://….trycloudflare.com` link it prints. It works only while your PC and `npm start` are running, and anyone with the link can join.
 
-### Always online (hosting)
+## Develop
 
-The repo includes a `Dockerfile`: one container serves the game page and runs the multiplayer server on `$PORT` (WebSockets on `/ws`). Any host that runs Docker containers with WebSockets works, for example Render ("New → Web Service", connect this GitHub repo, it detects the Dockerfile), Fly.io (`fly launch`) or Railway. Pick a region close to your players; ping matters more than server size. `GET /healthz` reports the player count.
+- **Feel Lab:** `npm run dev`, then http://localhost:5173/lab.html. Single player, practice balls and a live tuning panel for the movement feel. This page draws in your own browser and isn't part of the hosted game.
+- **Game page with hot reload:** `npm run build` once (the server draws with the built `render.html`), then `npm run dev:server` and `npm run dev` in two terminals, and open http://localhost:5173. Rebuild after changing anything the server draws.
+- **Netcode:** http://localhost:5173/lab.html?online joins the server but simulates and draws locally, with prediction. To test it on a bad connection start the server with `$env:LAG_MS=60; $env:JITTER_MS=20; npm start` (PowerShell).
 
-### Practice offline
-
-`npm run dev` starts the **Feel Lab** at http://localhost:5173: single player, practice balls, and a live tuning panel for the movement feel.
-
-### Multiplayer while developing (hot reload)
-
-Two terminals: `npm run dev:server` (game server on 8080, restarts on changes) and `npm run dev` (page on 5173). Then open **http://localhost:5173/?online**.
-
-### URL options
-
-| Option | Effect |
+| Page option | Effect |
 |---|---|
-| `?online` / `?offline` | force multiplayer or practice mode |
 | `?name=Alex` | your player name (remembered) |
-| `?server=wss://host/ws` | connect to a different game server |
 | `?view=overhead`, `?cam=ortho` | start in the overhead view / orthographic camera |
-| `?webgl` | force the WebGL2 renderer |
+| `?server=wss://host/ws` | connect to a different game server |
+| `?video=jpeg` | use JPEG pictures even where vp8 works |
+| `?webgl` (Feel Lab) | force the WebGL2 renderer |
 
-**Lag simulator:** to test the netcode on a bad connection, start the server with `$env:LAG_MS=60; $env:JITTER_MS=20; npm start` (PowerShell). The HUD's online section shows ping, snapshots per second, unacknowledged inputs and corrections.
+The server also reads `PORT`, `CHROMIUM_PATH` and `CHROMIUM_FLAGS`; see `apps/server/src/main.ts`. `GET /healthz` answers 200 when the game is running and being drawn.
 
 ## Controls
 
 | Key | Action |
 |---|---|
 | Arrows / WASD | move (the only gameplay input) |
-| R | respawn (practice: reset to spawn) |
+| R | respawn |
 | V | view: close third person (default) ↔ wide overhead |
 | C | overhead projection: perspective ↔ orthographic |
-| H | hide/show the HUD and panel |
-| B / G / I | practice only: reset practice balls / toggle Grip / tick interpolation |
+| H | hide/show the HUD |
+| B / G / I | Feel Lab practice only: reset practice balls / toggle Grip / tick interpolation |
 
 ## Other tools
 
 ```powershell
-npm run check      # typecheck + all tests (feel conformance, protocol, multiplayer server)
+npm run check      # typecheck + all tests (feel conformance, protocol, server, rendering)
 ```
 
 **Trailer:** with `npm run dev` running, open http://localhost:5173/trailer.html. It renders the scripted 38 s trailer frame by frame through the real sim and renderer, encodes an H.264 MP4 in the browser, and shows a download link (add `?bitrate=1800000` for an email-sized file under 10 MB).
@@ -79,22 +120,24 @@ npm run check      # typecheck + all tests (feel conformance, protocol, multipla
 packages/sim       pure TypeScript simulation: feel.ts (the spec), map parsing, Planck walls, Sim.step()
 packages/maps      original maps (Feel Lab so far)
 packages/protocol  wire format: binary inputs/snapshots, JSON control messages
-apps/client        Three.js (WebGPU → WebGL2 fallback) renderer, input, camera rig, HUD, prediction
-apps/server        Node game server: authoritative 60 Hz room, WebSocket /ws, serves the built client
+apps/client        play.ts: the game page (keys out, video in) · render.ts: the 3D renderer the server runs
+                   main.ts: the Feel Lab development page
+apps/server        Node game server: authoritative 60 Hz room, runs the renderer, streams video on WebSocket /ws
 ```
 
-## How multiplayer works (v1)
+## How it works
 
-- **Server-authoritative:** the server runs the same sim at 60 Hz. Clients send only their keys (6 bytes a tick); the server sends snapshots 20 times a second (28 bytes per ball, about 3–4 KB/s).
-- **Prediction:** your ball moves the instant you press a key. Other balls are predicted from the keys the server says they're holding, so bumps happen where you see them.
-- **Reconciliation:** each snapshot rewinds the world to the server's state and replays your unconfirmed inputs; any difference is eased out over 0.1 s instead of snapping.
-- **Measured:** zero corrections on a local link. With a simulated 150 ms round trip plus jitter, about 2 corrections a second averaging 0.03 tiles, too small to see.
-- **Limits for now:** one shared room (up to 16 players) on the Feel Lab map; no flags, tagging or scoring yet (Phase 2); no name labels over balls. If a player's tab freezes, the server releases their keys after half a second.
+- **Server-authoritative:** the server runs the simulation at 60 Hz. Browsers send only their keys.
+- **Server-rendered:** the server starts one headless Chromium with `render.html`. It gets the game state every tick, keeps one shared 3D scene (one shadow pass for everyone) and draws it once per player from their camera. Only that browser may attach, from the same machine and with a one-time token.
+- **Streaming:** each picture is compressed (vp8, or JPEG where the browser can't decode video) and sent over the same WebSocket as the keys, so one port is enough. On a slow link the server skips pictures rather than letting the delay build up.
+- **Latency:** a key press shows up after one round trip plus drawing and compressing. With nothing predicted in the browser, play feels as far away as the server is, so host close to your players. The HUD shows the total as `key→picture`.
+- **Recovery:** if the renderer crashes or stalls, the server restarts it and the video resumes. If the server restarts, pages reconnect.
+- **Limits for now:** one shared room (up to 16 players) on the Feel Lab map; no flags, tagging or scoring yet (Phase 2); no name labels over balls; keyboard only.
 
 ## Status
 
 | Phase | Status |
 |---|---|
 | 1. Feel prototype | ✅ built: 18 feel conformance checks pass; feel review with players still to do |
-| 3. Netcode (v1) | ✅ playable: prediction, reconciliation, smoothing, lag simulator, server tests |
+| 3. Netcode (v1) | ✅ playable: server-side rendering and video streaming, one-container hosting |
 | 2. Rules (flags, tags, captures) | next |

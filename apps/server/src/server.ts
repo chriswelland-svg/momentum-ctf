@@ -2,6 +2,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
+import { RendererHost, type RendererOptions } from './renderer.ts';
 import { Room, type Connection } from './room.ts';
 import { createStaticHandler } from './static.ts';
 
@@ -12,6 +13,8 @@ export interface ServerOptions {
   /** Lag simulator: one-way delay and random jitter added in both directions, ms. */
   lagMs?: number;
   jitterMs?: number;
+  /** Draw the game here and stream it to players. Omit to run without a renderer (tests, Feel Lab development). */
+  renderer?: RendererOptions;
 }
 
 export interface RunningServer {
@@ -22,14 +25,16 @@ export interface RunningServer {
 
 export const DEFAULT_STATIC_ROOT = fileURLToPath(new URL('../../client/dist/', import.meta.url));
 
-/** HTTP for the game page + a WebSocket at /ws for play, on one port. */
+/** HTTP for the game page + a WebSocket at /ws for play (and /render for our own renderer), on one port. */
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   const room = new Room();
+  let renderer: RendererHost | null = null;
   const serveStatic = opts.staticRoot ? createStaticHandler(opts.staticRoot) : null;
   const http: Server = createServer((req, res) => {
     if (req.url === '/healthz') {
-      res.writeHead(200, { 'content-type': 'text/plain' });
-      res.end(`ok ${room.playerCount} players`);
+      const ok = !opts.renderer || renderer?.ready === true;
+      res.writeHead(ok ? 200 : 503, { 'content-type': 'text/plain' });
+      res.end(ok ? `ok ${room.playerCount} players` : 'renderer not running');
       return;
     }
     if (serveStatic) serveStatic(req, res);
@@ -40,12 +45,14 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
   });
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 });
+  // Frames coming back from the renderer are far larger than anything a player sends.
+  const renderWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   http.on('upgrade', (req, socket, head) => {
-    if (new URL(req.url ?? '/', 'http://localhost').pathname !== '/ws') {
-      socket.destroy();
-      return;
-    }
-    wss.handleUpgrade(req, socket, head, (ws) => attach(ws));
+    const path = (req.url ?? '').split('?')[0];
+    if (path === '/ws') wss.handleUpgrade(req, socket, head, (ws) => attach(ws));
+    else if (path === '/render' && renderer?.accepts(req)) {
+      renderWss.handleUpgrade(req, socket, head, (ws) => renderer!.attach(ws));
+    } else socket.destroy();
   });
 
   const lag = opts.lagMs ?? 0;
@@ -53,7 +60,7 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   function attach(ws: WebSocket): void {
     ws.binaryType = 'nodebuffer';
-    const sendNow = (data: string | ArrayBuffer) => {
+    const sendNow = (data: string | ArrayBuffer | Uint8Array) => {
       if (ws.readyState === ws.OPEN) ws.send(data);
     };
     const outbound = delayed(lag, jitter);
@@ -72,12 +79,15 @@ export async function startServer(opts: ServerOptions): Promise<RunningServer> {
 
   await new Promise<void>((resolve) => http.listen(opts.port, resolve));
   room.start();
+  const port = (http.address() as AddressInfo).port;
+  if (opts.renderer) renderer = new RendererHost(room, port, opts.renderer);
   return {
-    port: (http.address() as AddressInfo).port,
+    port,
     room,
     close: async () => {
       room.stop();
-      for (const ws of wss.clients) ws.terminate();
+      await renderer?.stop();
+      for (const ws of [...wss.clients, ...renderWss.clients]) ws.terminate();
       await new Promise<void>((resolve) => http.close(() => resolve()));
     },
   };

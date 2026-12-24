@@ -68,3 +68,17 @@ export function serverUrl(params: URLSearchParams): string {
   const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
   return `${scheme}://${location.host}/ws`;
 }
+
+/** ?name=Alex, else the name used last time, else a random one. */
+export function playerName(params: URLSearchParams): string {
+  const fromUrl = params.get('name');
+  if (fromUrl) {
+    localStorage.setItem('mctf-name', fromUrl);
+    return fromUrl;
+  }
+  const saved = localStorage.getItem('mctf-name');
+  if (saved) return saved;
+  const name = `Player${Math.floor(100 + Math.random() * 900)}`;
+  localStorage.setItem('mctf-name', name);
+  return name;
+}

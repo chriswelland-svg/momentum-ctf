@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { BALL_RADIUS, type Team } from '@game/sim';
-import { PALETTE, S } from './world3d.ts';
+import { PALETTE, S, litMaterial, type LitMaterial } from './world3d.ts';
 
 const R = BALL_RADIUS * S; // 0.475 tiles
 
@@ -25,7 +25,7 @@ export class BallView {
     const color = team === 'red' ? PALETTE.red : team === 'blue' ? PALETTE.blue : PALETTE.neutral;
     this.sphere = new THREE.Mesh(
       new THREE.SphereGeometry(R, 40, 24),
-      new THREE.MeshStandardMaterial({ map: ballTexture(color), roughness: 0.35, metalness: 0.05 }),
+      litMaterial({ map: ballTexture(color), roughness: 0.35, metalness: 0.05 }),
     );
     this.sphere.castShadow = true;
     this.group.add(this.sphere);
@@ -85,12 +85,17 @@ export class BallView {
     this.lastX = NaN;
   }
 
+  /** Show the ring only in its own player's picture. */
+  showMarker(on: boolean): void {
+    if (this.marker) this.marker.visible = on;
+  }
+
   dispose(): void {
     this.group.removeFromParent();
     this.group.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         o.geometry.dispose();
-        const m = o.material as THREE.MeshStandardMaterial;
+        const m = o.material as LitMaterial;
         m.map?.dispose();
         m.dispose();
       }

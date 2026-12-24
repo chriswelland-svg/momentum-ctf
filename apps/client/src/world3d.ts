@@ -17,6 +17,21 @@ export const PALETTE = {
   boost: 0xffc93c,
 } as const;
 
+export type LitMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+
+let cheapMaterials = false;
+
+/** Use simple matte shading from now on: far less work per pixel, for drawing without a graphics card. */
+export function useCheapMaterials(): void {
+  cheapMaterials = true;
+}
+
+export function litMaterial(params: THREE.MeshStandardMaterialParameters): LitMaterial {
+  if (!cheapMaterials) return new THREE.MeshStandardMaterial(params);
+  const { roughness: _roughness, metalness: _metalness, ...rest } = params;
+  return new THREE.MeshLambertMaterial(rest);
+}
+
 /** The static level: floor, walls, diagonals, team tiles and boost pads. */
 export class LevelView {
   readonly group = new THREE.Group();
@@ -52,19 +67,19 @@ export class LevelView {
 class PadView {
   readonly group = new THREE.Group();
   private readonly glow: THREE.Mesh;
-  private readonly glowMat: THREE.MeshStandardMaterial;
+  private readonly glowMat: LitMaterial;
   private flashTime = -1;
 
   constructor(x: number, z: number) {
     this.group.position.set(x, 0, z);
     const base = new THREE.Mesh(
       new THREE.CylinderGeometry(0.46, 0.5, 0.05, 40),
-      new THREE.MeshStandardMaterial({ color: 0x151a24, roughness: 0.6 }),
+      litMaterial({ color: 0x151a24, roughness: 0.6 }),
     );
     base.position.y = 0.025;
     base.receiveShadow = true;
     // The glowing disc matches the boost sensor (0.15 m = 0.375 tiles radius).
-    this.glowMat = new THREE.MeshStandardMaterial({
+    this.glowMat = litMaterial({
       color: PALETTE.boost,
       emissive: PALETTE.boost,
       emissiveIntensity: 1.2,
@@ -101,7 +116,7 @@ function buildFloor(map: MapData): THREE.Mesh {
   tex.repeat.set(map.width, map.height);
   const mesh = new THREE.Mesh(
     new THREE.PlaneGeometry(map.width, map.height),
-    new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95, metalness: 0 }),
+    litMaterial({ map: tex, roughness: 0.95, metalness: 0 }),
   );
   mesh.rotation.x = -Math.PI / 2;
   mesh.position.set(map.width / 2, 0, map.height / 2);
@@ -122,7 +137,7 @@ function paintTopAndSides(geo: THREE.BufferGeometry): void {
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 }
 
-const wallMaterial = () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
+const wallMaterial = () => litMaterial({ vertexColors: true, roughness: 0.85, flatShading: true });
 
 function buildWalls(map: MapData): THREE.InstancedMesh {
   const cells: Array<[number, number]> = [];
@@ -205,7 +220,7 @@ function buildTeamTiles(map: MapData, kind: Tile, color: number, stripes: THREE.
   for (let row = 0; row < map.height; row++)
     for (let col = 0; col < map.width; col++) if (tileAt(map, col, row) === kind) cells.push([col, row]);
   const geo = new THREE.PlaneGeometry(0.96, 0.96).rotateX(-Math.PI / 2);
-  const mat = new THREE.MeshStandardMaterial({ color, map: stripes, roughness: 0.8, transparent: true, opacity: 0.55 });
+  const mat = litMaterial({ color, map: stripes, roughness: 0.8, transparent: true, opacity: 0.55 });
   const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, cells.length));
   mesh.count = cells.length;
   const m = new THREE.Matrix4();

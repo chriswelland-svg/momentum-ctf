@@ -1,0 +1,17 @@
+# Portainer: Stacks > Add stack > Repository. See "Host it with Portainer" in README.md.
+# Everything in ${...} can be set under "Environment variables" there; the defaults work.
+services:
+  momentum-ctf:
+    build: .
+    image: momentum-ctf:latest
+    restart: unless-stopped
+    ports:
+      - "${HOST_PORT:-8080}:8080"
+    environment:
+      RENDER_WIDTH: ${RENDER_WIDTH:-1280}
+      RENDER_HEIGHT: ${RENDER_HEIGHT:-720}
+      RENDER_FPS: ${RENDER_FPS:-30}
+      RENDER_QUALITY: ${RENDER_QUALITY:-auto}
+      VIDEO_KBPS: ${VIDEO_KBPS:-4000}
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]

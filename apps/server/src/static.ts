@@ -24,8 +24,14 @@ export function createStaticHandler(root: string) {
       res.end('The game client is not built yet. Run "npm run build", then restart the server.');
       return;
     }
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    let rel = decodeURIComponent(url.pathname);
+    let rel: string;
+    try {
+      rel = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
+    } catch {
+      res.writeHead(400);
+      res.end();
+      return;
+    }
     if (rel.endsWith('/')) rel += 'index.html';
     const file = normalize(join(root, rel));
     if (!file.startsWith(normalize(root + sep)) || !existsSync(file) || !statSync(file).isFile()) {

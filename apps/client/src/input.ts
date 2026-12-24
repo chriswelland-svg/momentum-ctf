@@ -16,22 +16,28 @@ export class Keyboard {
   /** Event time (performance.now timeline) of the oldest movement change not yet consumed. */
   private pendingSince: number | null = null;
 
-  constructor(target: Window, onHotkey: (code: string) => void) {
+  constructor(target: Window, onHotkey: (code: string) => void, private readonly onChange: () => void = () => {}) {
     target.addEventListener('keydown', (e) => {
       if (MOVEMENT.has(e.code) || e.code === 'Space') e.preventDefault();
       if (e.repeat) return;
       if (MOVEMENT.has(e.code)) {
         if (!this.down.has(e.code)) this.markChange(e.timeStamp);
         this.down.add(e.code);
+        this.onChange();
       } else {
         onHotkey(e.code);
       }
     });
     target.addEventListener('keyup', (e) => {
-      if (this.down.delete(e.code)) this.markChange(e.timeStamp);
+      if (!this.down.delete(e.code)) return;
+      this.markChange(e.timeStamp);
+      this.onChange();
     });
     // Never leave a key stuck down when the window loses focus.
-    target.addEventListener('blur', () => this.down.clear());
+    target.addEventListener('blur', () => {
+      this.down.clear();
+      this.onChange();
+    });
   }
 
   state(): InputState {

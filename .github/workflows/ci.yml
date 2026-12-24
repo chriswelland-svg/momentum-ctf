@@ -15,5 +15,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      # The rendering test needs the built pages (and the runner's Chrome).
+      - run: npm run build
       # Conformance suite: fails if the movement feel drifts from the feel spec.
       - run: npm test

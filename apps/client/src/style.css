@@ -72,3 +72,11 @@ body {
   border-radius: 8px;
   white-space: pre-wrap;
 }
+
+/* The game page: video from the server, as large as fits without cropping. */
+#screen {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  object-fit: contain;
+}

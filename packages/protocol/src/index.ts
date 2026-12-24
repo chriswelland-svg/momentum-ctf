@@ -3,11 +3,12 @@
  *
  * Hot path is binary: clients send a 6-byte input every tick; the server sends a
  * snapshot every few ticks (28 bytes per ball). Rare messages (join, roster, ping)
- * are JSON text frames. Bump PROTOCOL_VERSION on any change to these layouts.
+ * are JSON text frames. Players normally receive rendered video frames instead of
+ * snapshots; snapshots feed the server's own renderer. Bump PROTOCOL_VERSION on any change to these layouts.
  */
-import type { Axis, Feel, InputState, Team } from '@game/sim';
+import type { Axis, Feel, InputState, SimEvent, Team } from '@game/sim';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 /** Server sends a snapshot every this many ticks (60 Hz / 3 = 20 Hz). */
 export const SNAPSHOT_EVERY_TICKS = 3;
 
@@ -32,6 +33,8 @@ export function maskToInput(m: number): InputState {
 
 export const MSG_INPUT = 1;
 export const MSG_SNAPSHOT = 2;
+export const MSG_FRAME = 3;
+export const MSG_FRAME_ACK = 4;
 
 /** Client → server: [u8 type][u32 seq][u8 mask]. */
 export function encodeInput(seq: number, input: InputState): ArrayBuffer {
@@ -145,6 +148,65 @@ export function decodeSnapshot(data: ArrayBuffer | Uint8Array): Snapshot | null 
   return { tick, ack, balls, boostCooldowns };
 }
 
+// ---------- video frames (server-side rendering) ----------
+
+/** How a player's picture is compressed. Browsers only decode vp8 on https or localhost pages; jpeg works anywhere. */
+export type VideoCodec = 'vp8' | 'jpeg';
+
+export interface VideoFrameMessage {
+  /** Ball id of the player this picture is for. */
+  viewer: number;
+  /** Counts up per player; the browser reports it back so the server can spot a slow link. */
+  seq: number;
+  /** Highest input seq visible in this picture. */
+  ack: number;
+  /** Decodable without earlier frames. */
+  key: boolean;
+  data: Uint8Array;
+}
+
+const FRAME_HEADER = 1 + 2 + 4 + 4 + 1;
+
+/** Renderer → server → player: [u8 type][u16 viewer][u32 seq][u32 ack][u8 key] picture bytes. */
+export function encodeFrame(f: VideoFrameMessage): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(FRAME_HEADER + f.data.byteLength);
+  const v = new DataView(out.buffer);
+  v.setUint8(0, MSG_FRAME);
+  v.setUint16(1, f.viewer);
+  v.setUint32(3, f.seq >>> 0);
+  v.setUint32(7, f.ack >>> 0);
+  v.setUint8(11, f.key ? 1 : 0);
+  out.set(f.data, FRAME_HEADER);
+  return out;
+}
+
+/** `data` is a view into the message, not a copy. */
+export function decodeFrame(message: ArrayBuffer | Uint8Array): VideoFrameMessage | null {
+  const v = view(message);
+  if (v.byteLength <= FRAME_HEADER || v.getUint8(0) !== MSG_FRAME) return null;
+  return {
+    viewer: v.getUint16(1),
+    seq: v.getUint32(3),
+    ack: v.getUint32(7),
+    key: v.getUint8(11) === 1,
+    data: new Uint8Array(v.buffer, v.byteOffset + FRAME_HEADER, v.byteLength - FRAME_HEADER),
+  };
+}
+
+/** Player → server: [u8 type][u32 seq], the newest frame that has arrived. */
+export function encodeFrameAck(seq: number): ArrayBuffer {
+  const buf = new ArrayBuffer(5);
+  const v = new DataView(buf);
+  v.setUint8(0, MSG_FRAME_ACK);
+  v.setUint32(1, seq >>> 0);
+  return buf;
+}
+
+export function decodeFrameAck(data: ArrayBuffer | Uint8Array): number | null {
+  const v = view(data);
+  return v.byteLength === 5 && v.getUint8(0) === MSG_FRAME_ACK ? v.getUint32(1) : null;
+}
+
 function view(data: ArrayBuffer | Uint8Array): DataView {
   return data instanceof Uint8Array ? new DataView(data.buffer, data.byteOffset, data.byteLength) : new DataView(data);
 }
@@ -157,13 +219,39 @@ export interface PlayerInfo {
   team: Team;
 }
 
+/** Which way a player is looking at the game. The server's renderer draws it. */
+export interface ViewSettings {
+  view: 'third' | 'overhead';
+  projection: 'perspective' | 'ortho';
+}
+
 export type ClientMessage =
-  | { t: 'hello'; name: string; version: number }
+  /** With `video`, the server streams pictures; without, it sends snapshots to a client that renders itself. */
+  | { t: 'hello'; name: string; version: number; video?: VideoCodec }
   | { t: 'ping'; c: number }
-  | { t: 'reset' };
+  | { t: 'reset' }
+  | ({ t: 'view' } & ViewSettings)
+  /** The video decoder lost its place and needs a fresh key frame. */
+  | { t: 'keyframe' };
 
 export type ServerMessage =
   | { t: 'welcome'; id: number; team: Team; map: string; feel: Feel; tickRate: number; version: number }
   | { t: 'roster'; players: PlayerInfo[] }
   | { t: 'pong'; c: number }
   | { t: 'error'; message: string };
+
+// ---------- server ↔ its renderer (loopback only) ----------
+
+export interface Viewer extends ViewSettings {
+  id: number;
+  codec: VideoCodec;
+}
+
+export type ToRenderer =
+  /** Everyone who needs a picture. Sent whenever it changes. */
+  | { t: 'viewers'; viewers: Viewer[] }
+  /** Sent every tick just before that tick's snapshot: [ball id, last input applied]. */
+  | { t: 'tick'; acks: Array<[id: number, ack: number]>; events: SimEvent[] }
+  | { t: 'keyframe'; id: number };
+
+export type FromRenderer = { t: 'ready'; backend: string } | { t: 'failed'; message: string };

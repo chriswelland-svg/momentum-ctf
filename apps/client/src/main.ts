@@ -1,17 +1,18 @@
 /**
- * Game client. Two modes share one fixed-step loop and renderer:
- *  - Practice (offline): the sim runs locally with practice balls. Default in `npm run dev`.
- *  - Online: connects to the game server; your ball is predicted locally and corrected
- *    from server snapshots. Default when served by the game server; ?online / ?offline override.
+ * Feel Lab: a development page (lab.html, not part of the hosted game) that renders in
+ * this browser. Players get play.ts, which shows video rendered on the server.
+ *  - Practice (default): the sim runs locally with practice balls.
+ *  - ?online: connects to the game server; your ball is predicted locally and corrected
+ *    from server snapshots.
  */
 import * as THREE from 'three/webgpu';
 import { DT, Sim, parseAsciiMap, tileCenter, type Ball, type InputState, type SimEvent } from '@game/sim';
 import { FEEL_LAB } from '@game/maps';
 import { BallView } from './balls3d.ts';
-import { CameraRig, type CameraSettings } from './cameraRig.ts';
+import { CameraRig, DEFAULT_CAMERA, type CameraSettings } from './cameraRig.ts';
 import { Samples, SpeedGraph } from './hud.ts';
 import { Keyboard } from './input.ts';
-import { serverUrl } from './net.ts';
+import { playerName, serverUrl } from './net.ts';
 import { OnlineSession } from './online.ts';
 import { Trail } from './trail.ts';
 import { buildTuning, type RenderSettings } from './tuning.ts';
@@ -38,7 +39,7 @@ interface RenderState {
 
 async function main(): Promise<void> {
   const params = new URLSearchParams(location.search);
-  const online = params.has('online') || (!import.meta.env.DEV && !params.has('offline'));
+  const online = params.has('online');
 
   // ---------- simulation ----------
   const map = parseAsciiMap('Feel Lab', FEEL_LAB);
@@ -108,18 +109,9 @@ async function main(): Promise<void> {
 
   // ---------- camera + settings ----------
   const camSettings: CameraSettings = {
+    ...DEFAULT_CAMERA,
     view: params.get('view') === 'overhead' ? 'overhead' : 'third',
-    tpDistance: 12,
-    tpPitch: 50,
-    tpFov: 50,
-    tpAim: 0,
-    tpLookAhead: 0.4,
     projection: params.get('cam') === 'ortho' ? 'ortho' : 'perspective',
-    pitch: 68,
-    fov: 30,
-    viewTilesW: 32,
-    viewTilesH: 20,
-    centerFootprint: false,
   };
   const renderSettings: RenderSettings = { interpolate: true, shadows: true, trails: true };
   const rig = new CameraRig(camSettings);
@@ -386,19 +378,6 @@ async function main(): Promise<void> {
       statsEl.textContent = lines.join('\n');
     }
   });
-}
-
-function playerName(params: URLSearchParams): string {
-  const fromUrl = params.get('name');
-  if (fromUrl) {
-    localStorage.setItem('mctf-name', fromUrl);
-    return fromUrl;
-  }
-  const saved = localStorage.getItem('mctf-name');
-  if (saved) return saved;
-  const name = `Player${Math.floor(100 + Math.random() * 900)}`;
-  localStorage.setItem('mctf-name', name);
-  return name;
 }
 
 function fmt(v: number, digits = 1): string {

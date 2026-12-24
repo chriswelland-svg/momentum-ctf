@@ -32,6 +32,21 @@ export interface CameraSettings {
   centerFootprint: boolean;
 }
 
+export const DEFAULT_CAMERA: Readonly<CameraSettings> = {
+  view: 'third',
+  tpDistance: 12,
+  tpPitch: 50,
+  tpFov: 50,
+  tpAim: 0,
+  tpLookAhead: 0.4,
+  projection: 'perspective',
+  pitch: 68,
+  fov: 30,
+  viewTilesW: 32,
+  viewTilesH: 20,
+  centerFootprint: false,
+};
+
 const DEG = Math.PI / 180;
 const BLEND_SECONDS = 0.35;
 const MAX_LOOK_AHEAD_TILES = 5;
