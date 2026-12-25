@@ -218,7 +218,9 @@ export class Match {
     const room = (p: Point) =>
       Math.min(...this.sim.balls.map((b) => Math.hypot(b.body.getPosition().x - p.x, b.body.getPosition().y - p.y)), 9);
     const free = spots.filter((p) => room(p) > BALL_RADIUS * 2.2);
-    if (free.length > 0) return free[Math.floor(this.rand() * free.length)]!;
+    // Practice always starts you in the same place.
+    const pick = this.options.mode === 'practice' ? 0 : Math.floor(this.rand() * free.length);
+    if (free.length > 0) return free[pick]!;
     const best = spots.reduce((a, b) => (room(b) > room(a) ? b : a));
     for (let i = 0; i < 8; i++) {
       const a = (i * Math.PI) / 4;
