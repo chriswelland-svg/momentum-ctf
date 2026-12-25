@@ -107,6 +107,8 @@ export class RendererHost {
     const send = (msg: ToRenderer) => ws.send(JSON.stringify(msg));
     const feed: RenderFeed = {
       viewers: (viewers) => send({ t: 'viewers', viewers }),
+      map: (map) => send({ t: 'map', map }),
+      flags: (flags) => send({ t: 'flags', flags }),
       tick: (acks, events, snapshot) => {
         send({ t: 'tick', acks, events });
         ws.send(snapshot);

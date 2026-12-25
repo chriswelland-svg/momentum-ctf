@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Momentum CTF</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/game.css" />
   </head>
   <body>
     <canvas id="screen"></canvas>
@@ -12,10 +13,33 @@
       <pre id="stats"></pre>
       <pre id="help">
 Arrows / WASD  move
+M  menu
 R  respawn
 V  view: third person ↔ overhead
 C  overhead: perspective ↔ ortho
-H  hide/show HUD</pre>
+N  sound on/off
+H  hide/show these panels</pre>
+    </div>
+    <div id="scoreboard" hidden>
+      <div class="row">
+        <span id="score-red" class="score red"></span>
+        <span id="clock"></span>
+        <span id="score-blue" class="score blue"></span>
+      </div>
+      <div id="objective"></div>
+    </div>
+    <div id="big" aria-live="polite"></div>
+    <ul id="news"></ul>
+    <canvas id="radar" width="264" height="160" hidden></canvas>
+    <div id="menu" hidden>
+      <h1>Momentum CTF</h1>
+      <div id="modes"></div>
+      <div class="options">
+        <fieldset id="difficulty"><legend>Computer players</legend></fieldset>
+        <fieldset id="team-size"><legend>Team size</legend></fieldset>
+      </div>
+      <button id="play">Play <kbd>Enter</kbd></button>
+      <p id="menu-note"></p>
     </div>
     <div id="banner" hidden></div>
     <script type="module" src="/src/play.ts"></script>

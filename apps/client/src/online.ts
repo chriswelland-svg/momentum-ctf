@@ -41,7 +41,9 @@ export class OnlineSession {
   constructor(private readonly sim: Sim, url: string, name: string) {
     this.net = new NetClient(url, name);
     this.net.onMessage = (m) => {
-      if (m.t === 'welcome') {
+      if (m.t === 'welcome' && m.map !== 'feel-lab') {
+        this.status = 'The Feel Lab only has the practice map. Start Practice on the game page, then refresh.';
+      } else if (m.t === 'welcome') {
         this.myId = m.id;
         this.team = m.team;
         this.sim.setFeel(m.feel); // the server's feel is the truth

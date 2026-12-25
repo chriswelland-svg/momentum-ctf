@@ -20,6 +20,8 @@ describe('streaming players', () => {
     const keyframes: number[] = [];
     room.setRenderFeed({
       viewers: (v) => (viewers = structuredClone(v)),
+      map: () => {},
+      flags: () => {},
       tick: () => ticks++,
       keyframe: (id) => keyframes.push(id),
     });

@@ -6,9 +6,11 @@
  * are JSON text frames. Players normally receive rendered video frames instead of
  * snapshots; snapshots feed the server's own renderer. Bump PROTOCOL_VERSION on any change to these layouts.
  */
+import type { Difficulty, GameEvent, ModeId, Phase, Side } from '@game/game';
+import type { MapName } from '@game/maps';
 import type { Axis, Feel, InputState, SimEvent, Team } from '@game/sim';
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 /** Server sends a snapshot every this many ticks (60 Hz / 3 = 20 Hz). */
 export const SNAPSHOT_EVERY_TICKS = 3;
 
@@ -217,7 +219,31 @@ export interface PlayerInfo {
   id: number;
   name: string;
   team: Team;
+  /** Played by the computer. */
+  bot: boolean;
 }
+
+/** The match as shown on screen. Sent whenever any of it changes. */
+export interface GameState {
+  mode: ModeId;
+  difficulty: Difficulty;
+  teamSize: number;
+  phase: Phase;
+  countdown: number;
+  /** Seconds left, or survived so far in Survival. */
+  clock: number;
+  overtime: boolean;
+  score: Record<Side, number>;
+  winner: Side | null;
+  flags: Array<{ team: Team; carrier: number | null }>;
+  /** Players waiting to come back: [id, seconds], -1 = out until the next match. */
+  out: Array<[id: number, seconds: number]>;
+  /** Whoever may choose the game: the person who has been here longest. */
+  host: number;
+}
+
+/** Everyone's position for the minimap, in tiles. */
+export type RadarBlip = [id: number, team: Team, x: number, y: number, carrying: boolean];
 
 /** Which way a player is looking at the game. The server's renderer draws it. */
 export interface ViewSettings {
@@ -230,6 +256,8 @@ export type ClientMessage =
   | { t: 'hello'; name: string; version: number; video?: VideoCodec }
   | { t: 'ping'; c: number }
   | { t: 'reset' }
+  /** Start a new match. Only the host may. */
+  | { t: 'play'; mode: ModeId; difficulty: Difficulty; teamSize: number }
   | ({ t: 'view' } & ViewSettings)
   /** The video decoder lost its place and needs a fresh key frame. */
   | { t: 'keyframe' };
@@ -237,6 +265,9 @@ export type ClientMessage =
 export type ServerMessage =
   | { t: 'welcome'; id: number; team: Team; map: string; feel: Feel; tickRate: number; version: number }
   | { t: 'roster'; players: PlayerInfo[] }
+  | { t: 'game'; game: GameState }
+  | { t: 'news'; events: GameEvent[] }
+  | { t: 'radar'; map: MapName; blips: RadarBlip[] }
   | { t: 'pong'; c: number }
   | { t: 'error'; message: string }
   | ({ t: 'renderer' } & RendererStats);
@@ -248,11 +279,22 @@ export interface Viewer extends ViewSettings {
   codec: VideoCodec;
 }
 
+/** A flag to draw: on its stand at x, y (metres), or on a ball. */
+export interface FlagView {
+  team: Team;
+  x: number;
+  y: number;
+  carrier: number | null;
+}
+
 export type ToRenderer =
   /** Everyone who needs a picture. Sent whenever it changes. */
   | { t: 'viewers'; viewers: Viewer[] }
+  /** A new match: forget everything and build this map. */
+  | { t: 'map'; map: MapName }
+  | { t: 'flags'; flags: FlagView[] }
   /** Sent every tick just before that tick's snapshot: [ball id, last input applied]. */
-  | { t: 'tick'; acks: Array<[id: number, ack: number]>; events: SimEvent[] }
+  | { t: 'tick'; acks: Array<[id: number, ack: number]>; events: Array<SimEvent | GameEvent> }
   | { t: 'keyframe'; id: number };
 
 /** What draws the game and how long each step takes, so a slow server can be diagnosed from the HUD. */

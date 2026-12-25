@@ -38,6 +38,12 @@ export interface MapData {
   dummySpawns: TileCoord[];
   /** Boost pad tiles. */
   boosts: TileCoord[];
+  /** Where each team starts and respawns. Empty on maps without teams. */
+  teamSpawns: { red: TileCoord[]; blue: TileCoord[] };
+  /** Flag stands. */
+  flags: { red: TileCoord | null; blue: TileCoord | null; neutral: TileCoord | null };
+  /** Touching one pops you. */
+  spikes: TileCoord[];
 }
 
 /**
@@ -58,6 +64,12 @@ export const LEGEND: Readonly<Record<string, Tile>> = Object.freeze({
   '+': Tile.Floor, // boost pad on floor
   P: Tile.Floor, // player spawn
   d: Tile.Floor, // dummy ball spawn
+  p: Tile.Floor, // red team spawn
+  q: Tile.Floor, // blue team spawn
+  R: Tile.Floor, // red flag
+  B: Tile.Floor, // blue flag
+  N: Tile.Floor, // neutral flag
+  '*': Tile.Floor, // spike
 });
 
 export function isSolid(t: Tile): boolean {
@@ -87,6 +99,9 @@ export function parseAsciiMap(name: string, rows: readonly string[]): MapData {
   const spawns: TileCoord[] = [];
   const dummySpawns: TileCoord[] = [];
   const boosts: TileCoord[] = [];
+  const teamSpawns: MapData['teamSpawns'] = { red: [], blue: [] };
+  const flags: MapData['flags'] = { red: null, blue: null, neutral: null };
+  const spikes: TileCoord[] = [];
 
   rows.forEach((line, row) => {
     if (line.length !== width) {
@@ -100,10 +115,16 @@ export function parseAsciiMap(name: string, rows: readonly string[]): MapData {
       if (ch === 'P') spawns.push({ col, row });
       if (ch === 'd') dummySpawns.push({ col, row });
       if (ch === '+') boosts.push({ col, row });
+      if (ch === 'p') teamSpawns.red.push({ col, row });
+      if (ch === 'q') teamSpawns.blue.push({ col, row });
+      if (ch === 'R') flags.red = { col, row };
+      if (ch === 'B') flags.blue = { col, row };
+      if (ch === 'N') flags.neutral = { col, row };
+      if (ch === '*') spikes.push({ col, row });
     }
   });
 
-  const map: MapData = { name, width, height, tiles, spawns, dummySpawns, boosts };
+  const map: MapData = { name, width, height, tiles, spawns, dummySpawns, boosts, teamSpawns, flags, spikes };
   validateMap(map);
   return map;
 }
@@ -119,5 +140,8 @@ export function validateMap(map: MapData): void {
       }
     }
   }
-  if (map.spawns.length === 0) throw new Error(`map "${map.name}": needs at least one 'P' spawn`);
+  const { red, blue } = map.teamSpawns;
+  if (map.spawns.length === 0 && (red.length === 0 || blue.length === 0)) {
+    throw new Error(`map "${map.name}": needs a 'P' spawn, or 'p' and 'q' spawns for both teams`);
+  }
 }

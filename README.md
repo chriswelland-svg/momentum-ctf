@@ -5,6 +5,23 @@ Plan: [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) · Research: [reports/Tag
 
 You need [Node.js](https://nodejs.org) 22.18 or newer. First time only: `npm install`.
 
+## The game
+
+Roll into things, build up speed, don't get caught. You play alone with and against computer players, or with friends, who take over from them.
+
+| Mode | Goal |
+|---|---|
+| **Capture the Flag** | Steal their flag and bring it to yours. No scoring while yours is gone. First to 3. |
+| **Center Flag** | One flag in the middle. Carry it into the opposing base. First to 3. |
+| **Keep Away** | Hold the flag to score a point a second. First to 60. |
+| **Survival** | You have the flag and are hunted. Another hunter joins every 10 seconds. Your best time is remembered. |
+| **Practice** | No opponents, no clock. |
+
+- Touch someone carrying a flag to pop them: the flag goes home and they are back in 3 seconds. Spikes pop anyone.
+- Boost pads fling you the way you're already going. Tiles in your colour make you faster, unless you carry a flag.
+- **Computer players** come in easy, normal and hard. The setting is for your opponents; if all the people are on one side, their computer teammates play at normal. They press the same keys you do and get no extra speed.
+- Whoever has been here longest chooses the game (**M**). Everyone connected plays in the same match.
+
 ## How it runs
 
 **The server does all the work.** It simulates the game, draws every player's 3D view and streams it to them as video. The browser only sends key presses and shows the video, so any laptop or tablet with a keyboard can play. The machine you host on does need some muscle; see [What the server needs](#what-the-server-needs).
@@ -86,7 +103,7 @@ Share the `https://….trycloudflare.com` link it prints. It works only while yo
 
 - **Feel Lab:** `npm run dev`, then http://localhost:5173/lab.html. Single player, practice balls and a live tuning panel for the movement feel. This page draws in your own browser and isn't part of the hosted game.
 - **Game page with hot reload:** `npm run build` once (the server draws with the built `render.html`), then `npm run dev:server` and `npm run dev` in two terminals, and open http://localhost:5173. Rebuild after changing anything the server draws.
-- **Netcode:** http://localhost:5173/lab.html?online joins the server but simulates and draws locally, with prediction. To test it on a bad connection start the server with `$env:LAG_MS=60; $env:JITTER_MS=20; npm start` (PowerShell).
+- **Netcode:** choose Practice on the game page first, then http://localhost:5173/lab.html?online joins the server but simulates and draws locally, with prediction. To test it on a bad connection start the server with `$env:LAG_MS=60; $env:JITTER_MS=20; npm start` (PowerShell).
 
 | Page option | Effect |
 |---|---|
@@ -103,10 +120,12 @@ The server also reads `PORT`, `CHROMIUM_PATH` and `CHROMIUM_FLAGS`; see `apps/se
 | Key | Action |
 |---|---|
 | Arrows / WASD | move (the only gameplay input) |
-| R | respawn |
+| M | menu: mode, difficulty and team size (1–5 and Enter work too) |
+| N | sound on/off |
+| R | respawn, giving up the flag (not in Survival) |
 | V | view: close third person (default) ↔ wide overhead |
 | C | overhead projection: perspective ↔ orthographic |
-| H | hide/show the HUD |
+| H | hide/show the technical and help panels |
 | B / G / I | Feel Lab practice only: reset practice balls / toggle Grip / tick interpolation |
 
 ## Other tools
@@ -121,7 +140,8 @@ npm run check      # typecheck + all tests (feel conformance, protocol, server, 
 
 ```
 packages/sim       pure TypeScript simulation: feel.ts (the spec), map parsing, Planck walls, Sim.step()
-packages/maps      original maps (Feel Lab so far)
+packages/game      match rules, modes and computer players (match.ts, modes.ts, bot.ts, nav.ts)
+packages/maps      original maps: Crossfire, Pit and the Feel Lab
 packages/protocol  wire format: binary inputs/snapshots, JSON control messages
 apps/client        play.ts: the game page (keys out, video in) · render.ts: the 3D renderer the server runs
                    main.ts: the Feel Lab development page
@@ -135,7 +155,7 @@ apps/server        Node game server: authoritative 60 Hz room, runs the renderer
 - **Streaming:** each picture is compressed (vp8, or JPEG where the browser can't decode video) and sent over the same WebSocket as the keys, so one port is enough. On a slow link the server skips pictures rather than letting the delay build up.
 - **Latency:** a key press shows up after one round trip plus drawing and compressing. With nothing predicted in the browser, play feels as far away as the server is, so host close to your players. The HUD shows the total as `key→picture`.
 - **Recovery:** if the renderer crashes or stalls, the server restarts it and the video resumes. If the server restarts, pages reconnect.
-- **Limits for now:** one shared room (up to 16 players) on the Feel Lab map; no flags, tagging or scoring yet (Phase 2); no name labels over balls; keyboard only.
+- **Limits for now:** one shared match (up to 16 people); no powerups, bombs, gates or portals yet; no name labels over balls; keyboard only.
 
 ## Status
 
@@ -143,4 +163,4 @@ apps/server        Node game server: authoritative 60 Hz room, runs the renderer
 |---|---|
 | 1. Feel prototype | ✅ built: 18 feel conformance checks pass; feel review with players still to do |
 | 3. Netcode (v1) | ✅ playable: server-side rendering and video streaming, one-container hosting |
-| 2. Rules (flags, tags, captures) | next |
+| 2. Rules and modes | ✅ playable: flags, pops, respawns, overtime, five modes, computer players; powerups, bombs, gates and portals still to do |

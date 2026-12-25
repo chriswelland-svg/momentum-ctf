@@ -11,6 +11,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
+    "@game/game": "*",
     "@game/maps": "*",
     "@game/protocol": "*",
     "@game/sim": "*",

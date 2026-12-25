@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { RendererHost, type RendererOptions } from './renderer.ts';
-import { Room, type Connection } from './room.ts';
+import { Room, type Connection, type GameChoice } from './room.ts';
 import { createStaticHandler } from './static.ts';
 
 export interface ServerOptions {
@@ -13,6 +13,8 @@ export interface ServerOptions {
   /** Lag simulator: one-way delay and random jitter added in both directions, ms. */
   lagMs?: number;
   jitterMs?: number;
+  /** What to play until someone chooses. */
+  game?: GameChoice;
   /** Draw the game here and stream it to players. Omit to run without a renderer (tests, Feel Lab development). */
   renderer?: RendererOptions;
 }
@@ -27,7 +29,7 @@ export const DEFAULT_STATIC_ROOT = fileURLToPath(new URL('../../client/dist/', i
 
 /** HTTP for the game page + a WebSocket at /ws for play (and /render for our own renderer), on one port. */
 export async function startServer(opts: ServerOptions): Promise<RunningServer> {
-  const room = new Room();
+  const room = new Room(opts.game);
   let renderer: RendererHost | null = null;
   const serveStatic = opts.staticRoot ? createStaticHandler(opts.staticRoot) : null;
   const http: Server = createServer((req, res) => {

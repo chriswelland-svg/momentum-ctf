@@ -18,7 +18,9 @@ export class Keyboard {
 
   constructor(target: Window, onHotkey: (code: string) => void, private readonly onChange: () => void = () => {}) {
     target.addEventListener('keydown', (e) => {
-      if (MOVEMENT.has(e.code) || e.code === 'Space') e.preventDefault();
+      // Menu buttons need the arrows and space themselves.
+      const onControl = e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement;
+      if (!onControl && (MOVEMENT.has(e.code) || e.code === 'Space')) e.preventDefault();
       if (e.repeat) return;
       if (MOVEMENT.has(e.code)) {
         if (!this.down.has(e.code)) this.markChange(e.timeStamp);

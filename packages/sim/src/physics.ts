@@ -1,5 +1,5 @@
-import { Box, Polygon, Vec2, type Body, type World } from 'planck';
-import { TILE, type Feel } from './feel.ts';
+import { Box, Circle, Polygon, Vec2, type Body, type World } from 'planck';
+import { SPIKE_RADIUS, TILE, type Feel } from './feel.ts';
 import { Tile, isSolid, tileAt, type MapData } from './map.ts';
 
 /** Body user data so contact callbacks can tell balls from walls. */
@@ -50,6 +50,9 @@ export function buildWalls(world: World, map: MapData, feel: Feel): Body {
         body.createFixture(new Polygon(diagonalTriangle(t, col, row)), fixtureOpt);
       }
     }
+  }
+  for (const { col, row } of map.spikes) {
+    body.createFixture(new Circle(Vec2((col + 0.5) * TILE, (row + 0.5) * TILE), SPIKE_RADIUS), fixtureOpt);
   }
   return body;
 }

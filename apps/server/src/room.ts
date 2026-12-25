@@ -1,5 +1,5 @@
-import { DT, NO_INPUT, Sim, TILE, parseAsciiMap, type InputState, type SimEvent, type Team } from '@game/sim';
-import { FEEL_LAB } from '@game/maps';
+import { DIFFICULTIES, MAX_TEAM_SIZE, MODES, Match, type GameEvent, type MatchOptions } from '@game/game';
+import { DT, NO_INPUT, TILE, type InputState, type Sim, type SimEvent, type Team } from '@game/sim';
 import { VideoLink } from './videoLink.ts';
 import {
   PROTOCOL_VERSION,
@@ -10,7 +10,10 @@ import {
   withAck,
   type BallSnapshot,
   type ClientMessage,
+  type FlagView,
+  type GameState,
   type PlayerInfo,
+  type RadarBlip,
   type RendererStats,
   type ServerMessage,
   type VideoCodec,
@@ -24,11 +27,15 @@ const STARVED_TICKS = 30;
 const MAX_PLAYERS = 16;
 const TICK_MS = DT * 1000;
 
-/** Spawn tiles per team in the Feel Lab arena (left side red, right side blue). */
-const SPAWNS: Record<'red' | 'blue', Array<[number, number]>> = {
-  red: [[4, 8], [4, 11], [6, 14], [3, 16]],
-  blue: [[43, 8], [43, 11], [41, 14], [44, 16]],
-};
+/** Ticks between minimap updates. */
+const RADAR_EVERY_TICKS = 6;
+/** How long the result stays up before the next match starts. */
+const NEXT_MATCH_TICKS = 12 / DT;
+/** Ids travel as 16-bit numbers. */
+const MAX_ID = 60_000;
+
+export type GameChoice = Pick<MatchOptions, 'mode' | 'difficulty' | 'teamSize'>;
+export const DEFAULT_GAME: GameChoice = { mode: 'ctf', difficulty: 'normal', teamSize: 3 };
 
 /** Whatever carries bytes to one client (a WebSocket, possibly behind the lag simulator). */
 export interface Connection {
@@ -39,8 +46,6 @@ export interface Connection {
 interface Player {
   id: number;
   name: string;
-  team: 'red' | 'blue';
-  spawn: { x: number; y: number };
   conn: Connection;
   queue: Array<{ seq: number; input: InputState }>;
   lastQueued: number;
@@ -55,29 +60,42 @@ interface Player {
 /** What the server's renderer needs from the game. */
 export interface RenderFeed {
   viewers(viewers: Viewer[]): void;
-  tick(acks: Array<[id: number, ack: number]>, events: SimEvent[], snapshot: ArrayBuffer): void;
+  map(map: Match['mode']['map']): void;
+  flags(flags: FlagView[]): void;
+  tick(acks: Array<[id: number, ack: number]>, events: Array<SimEvent | GameEvent>, snapshot: ArrayBuffer): void;
   keyframe(id: number): void;
 }
 
 /**
- * One authoritative game (IMPLEMENTATION_PLAN.md §5). Steps the shared sim at 60 Hz,
+ * One authoritative game (IMPLEMENTATION_PLAN.md §5): one match after another, shared by
+ * everyone connected. Steps the match at 60 Hz,
  * consuming one buffered input per player per tick. The state goes to the server's own
  * renderer every tick, and players get the video it draws for them. A client that joins
  * without asking for video (the dev Feel Lab, tests) gets a snapshot every
  * SNAPSHOT_EVERY_TICKS ticks instead, tagged with the last input applied for it.
  */
 export class Room {
-  readonly sim: Sim;
+  match!: Match;
   private readonly players = new Map<Connection, Player>();
   private readonly inputs = new Map<number, InputState>();
   /** The renderer currently attached, if any. */
   private feed: RenderFeed | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor() {
-    const map = parseAsciiMap('Feel Lab', FEEL_LAB);
-    this.sim = new Sim(map);
-    for (const t of map.dummySpawns) this.sim.addBallAtTile('neutral', t);
+  private choice: GameChoice;
+  private lastId = 0;
+  private lastState = '';
+  private lastRoster = '';
+  private lastFlags = '';
+  private overTicks = 0;
+
+  constructor(choice: GameChoice = DEFAULT_GAME) {
+    this.choice = choice;
+    this.newMatch();
+  }
+
+  get sim(): Sim {
+    return this.match.sim;
   }
 
   get playerCount(): number {
@@ -91,6 +109,8 @@ export class Room {
   /** Attach the renderer (or detach it with null). It is told about current viewers right away. */
   setRenderFeed(feed: RenderFeed | null): void {
     this.feed = feed;
+    feed?.map(this.match.mode.map);
+    this.lastFlags = '';
     // A new renderer starts new video streams, so old frames in flight no longer count.
     for (const p of this.players.values()) p.video?.link.restart();
     feed?.viewers(this.viewers);
@@ -138,7 +158,9 @@ export class Room {
     else if (msg.t === 'ping') send(conn, { t: 'pong', c: msg.c });
     else if (msg.t === 'reset') {
       const p = this.players.get(conn);
-      if (p) this.sim.resetBall(p.id, p.spawn.x, p.spawn.y);
+      if (p) this.match.respawn(p.id);
+    } else if (msg.t === 'play') {
+      if (this.host?.conn === conn) this.play(msg);
     } else if (msg.t === 'view') {
       const video = this.players.get(conn)?.video;
       if (!video) return;
@@ -156,13 +178,13 @@ export class Room {
     if (!p) return;
     this.players.delete(conn);
     this.inputs.delete(p.id);
-    this.sim.removeBall(p.id);
+    this.match.remove(p.id);
     if (p.video) this.feed?.viewers(this.viewers);
-    this.broadcastRoster();
   }
 
   /** Advance one tick; every few ticks, send snapshots. */
   tick(): void {
+    if (this.players.size === 0) return; // bots don't play to an empty room
     for (const p of this.players.values()) {
       const next = p.queue.shift();
       if (next) {
@@ -176,8 +198,12 @@ export class Room {
       // Briefly late: keep doing what the player was doing.
       this.inputs.set(p.id, p.input);
     }
-    const events = this.sim.step(this.inputs);
-    this.feedRenderer(events);
+    const events = this.match.step(this.inputs);
+    this.feedRenderer([...events.sim, ...events.game]);
+    if (events.game.length > 0) this.toEveryone({ t: 'news', events: events.game });
+    this.broadcastChanges();
+    if (this.sim.tick % RADAR_EVERY_TICKS === 0) this.broadcastRadar();
+    if (this.match.phase === 'over' && this.players.size > 0 && ++this.overTicks >= NEXT_MATCH_TICKS) this.newMatch();
     if (this.sim.tick % SNAPSHOT_EVERY_TICKS === 0) this.broadcastSnapshot();
   }
 
@@ -214,49 +240,123 @@ export class Room {
       conn.close();
       return;
     }
-    const team = this.pickTeam();
-    const sameTeam = [...this.players.values()].filter((p) => p.team === team).length;
-    const [col, row] = SPAWNS[team][sameTeam % SPAWNS[team].length]!;
-    // Nudge repeat spawns apart so balls never start overlapping.
-    const nudge = Math.floor(sameTeam / SPAWNS[team].length) * 1.1;
-    const spawn = { x: (col + 0.5 + nudge) * TILE, y: (row + 0.5) * TILE };
-    const ball = this.sim.addBall(team, spawn.x, spawn.y);
-    const name = cleanName(rawName) || `Player ${ball.id}`;
+    // The first person in gets a fresh match, not one the bots have been playing.
+    if (this.players.size === 0) this.newMatch();
+    const id = this.newId();
+    const name = cleanName(rawName) || `Player ${id}`;
+    const { team } = this.match.addPerson(id, name);
     this.players.set(conn, {
-      id: ball.id, name, team, spawn, conn,
+      id, name, conn,
       queue: [], lastQueued: 0, input: { ...NO_INPUT }, ack: 0, starved: 0,
       video: codec
         ? {
-            viewer: { id: ball.id, codec: codec === 'vp8' ? 'vp8' : 'jpeg', view: 'third', projection: 'perspective' },
+            viewer: { id, codec: codec === 'vp8' ? 'vp8' : 'jpeg', view: 'third', projection: 'perspective' },
             link: new VideoLink(),
           }
         : null,
     });
     send(conn, {
-      t: 'welcome', id: ball.id, team, map: 'feel-lab', feel: { ...this.sim.feel },
+      t: 'welcome', id, team, map: this.match.mode.map, feel: { ...this.sim.feel },
       tickRate: Math.round(1 / DT), version: PROTOCOL_VERSION,
     });
     if (codec) this.feed?.viewers(this.viewers);
-    this.broadcastRoster();
+    this.lastState = this.lastRoster = ''; // the newcomer hasn't seen them
   }
 
-  private pickTeam(): 'red' | 'blue' {
-    let red = 0;
-    let blue = 0;
-    for (const p of this.players.values()) p.team === 'red' ? red++ : blue++;
-    return red <= blue ? 'red' : 'blue';
+  /** The person who has been here longest chooses the game. */
+  private get host(): Player | undefined {
+    return this.players.values().next().value;
   }
 
-  private broadcastRoster(): void {
-    const players: PlayerInfo[] = [...this.players.values()].map((p) => ({ id: p.id, name: p.name, team: p.team }));
-    for (const p of this.players.values()) send(p.conn, { t: 'roster', players });
+  private play(want: GameChoice): void {
+    const size = Math.round(Number(want.teamSize));
+    this.choice = {
+      mode: Object.hasOwn(MODES, want.mode) ? want.mode : DEFAULT_GAME.mode,
+      difficulty: DIFFICULTIES.includes(want.difficulty) ? want.difficulty : DEFAULT_GAME.difficulty,
+      teamSize: size >= 1 && size <= MAX_TEAM_SIZE ? size : DEFAULT_GAME.teamSize,
+    };
+    this.newMatch();
+  }
+
+  private newMatch(): void {
+    this.overTicks = 0;
+    this.inputs.clear();
+    this.match = new Match({
+      ...this.choice,
+      seed: Math.floor(Math.random() * 2 ** 32),
+      nextId: () => this.newId(),
+    });
+    this.feed?.map(this.match.mode.map);
+    this.lastFlags = '';
+    for (const p of this.players.values()) this.match.addPerson(p.id, p.name);
+  }
+
+  /** Never one in use, and not one that was in use a moment ago. */
+  private newId(): number {
+    const people = new Set([...this.players.values()].map((p) => p.id));
+    do this.lastId = (this.lastId % MAX_ID) + 1;
+    while (people.has(this.lastId) || this.match?.players.has(this.lastId));
+    return this.lastId;
+  }
+
+  private toEveryone(msg: ServerMessage): void {
+    const text = JSON.stringify(msg);
+    for (const p of this.players.values()) p.conn.send(text);
+  }
+
+  /** Score, clock, flags and who is playing: each sent only when it changes. */
+  private broadcastChanges(): void {
+    if (this.players.size === 0) return;
+    const { match } = this;
+    const roster: PlayerInfo[] = [...match.players.values()].map((p) => ({
+      id: p.id, name: p.name, team: p.team, bot: p.bot !== null,
+    }));
+    const rosterText = JSON.stringify(roster);
+    if (rosterText !== this.lastRoster) {
+      this.lastRoster = rosterText;
+      this.toEveryone({ t: 'roster', players: roster });
+    }
+    const game: GameState = {
+      ...this.choice,
+      phase: match.phase,
+      countdown: match.countdownSeconds,
+      clock: match.clockSeconds,
+      overtime: match.overtime,
+      score: match.score,
+      winner: match.winner,
+      flags: match.flags.map((f) => ({ team: f.team, carrier: f.carrier })),
+      out: [...match.players.values()]
+        .filter((p) => !p.alive)
+        .map((p) => [p.id, Number.isFinite(p.respawnAt) ? Math.ceil((p.respawnAt - match.sim.tick) * DT) : -1]),
+      host: this.host!.id,
+    };
+    const gameText = JSON.stringify(game);
+    if (gameText !== this.lastState) {
+      this.lastState = gameText;
+      this.toEveryone({ t: 'game', game });
+    }
+  }
+
+  private broadcastRadar(): void {
+    if (this.players.size === 0) return;
+    const blips = this.sim.balls.map((b): RadarBlip => {
+      const p = b.body.getPosition();
+      return [b.id, b.team, +(p.x / TILE).toFixed(1), +(p.y / TILE).toFixed(1), this.match.carries(b.id)];
+    });
+    this.toEveryone({ t: 'radar', map: this.match.mode.map, blips });
   }
 
   /** Every tick, so the renderer always draws the present. Skipped when nobody is watching. */
-  private feedRenderer(events: SimEvent[]): void {
+  private feedRenderer(events: Array<SimEvent | GameEvent>): void {
     if (!this.feed) return;
     const watching = [...this.players.values()].filter((p) => p.video);
     if (watching.length === 0) return;
+    const flags = this.match.flags.map((f) => ({ team: f.team, ...f.home, carrier: f.carrier }));
+    const flagsText = JSON.stringify(flags);
+    if (flagsText !== this.lastFlags) {
+      this.lastFlags = flagsText;
+      this.feed.flags(flags);
+    }
     this.feed.tick(watching.map((p) => [p.id, p.ack]), events, this.encodeState());
   }
 
@@ -274,7 +374,7 @@ export class Room {
       return {
         id: b.id, team: b.team as Team,
         x: p.x, y: p.y, vx: v.x, vy: v.y, angle: b.body.getAngle(), av: b.body.getAngularVelocity(),
-        input: this.inputs.get(b.id) ?? NO_INPUT, grip: b.grip, carrying: b.carrying,
+        input: this.match.inputOf(b.id), grip: b.grip, carrying: b.carrying,
       };
     });
     return encodeSnapshot({

@@ -50,7 +50,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 describe('multiplayer server', () => {
   let server: RunningServer;
   beforeAll(async () => {
-    server = await startServer({ port: 0 });
+    server = await startServer({ port: 0, game: { mode: 'practice', difficulty: 'normal', teamSize: 3 } });
   });
   afterAll(async () => {
     await server.close();

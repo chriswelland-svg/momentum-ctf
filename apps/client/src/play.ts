@@ -18,7 +18,10 @@ import {
 } from '@game/protocol';
 import { Samples } from './hud.ts';
 import { Keyboard } from './input.ts';
+import { MatchHud } from './matchHud.ts';
+import { Menu } from './menu.ts';
 import { playerName, serverUrl } from './net.ts';
+import { toggleSound } from './sounds.ts';
 import { VideoScreen } from './videoScreen.ts';
 
 /** Repeat held keys this often, so the server can tell "still holding" from "gone". */
@@ -49,6 +52,11 @@ let sent: InputState = { x: 0, y: 0 };
 /** Key change waiting to show up on screen, for the latency readout. */
 let waiting: { seq: number; at: number } | null = null;
 const latency = new Samples(30);
+
+const matchHud = new MatchHud();
+const menu = new Menu((choice) => send({ t: 'play', ...choice }));
+/** The menu opens by itself once, for whoever is choosing the game. */
+let greeted = false;
 
 function setBanner(text: string): void {
   banner.hidden = !text;
@@ -102,6 +110,7 @@ function connect(codec: VideoCodec): void {
   });
   socket.addEventListener('close', () => {
     myId = null;
+    matchHud.reset(null);
     roster = [];
     if (refused) {
       setBanner(refused);
@@ -115,8 +124,20 @@ function connect(codec: VideoCodec): void {
 function onMessage(msg: ServerMessage): void {
   if (msg.t === 'welcome') {
     myId = msg.id;
+    matchHud.reset(msg.id);
     setBanner('Waiting for the server to draw the first picture…');
-  } else if (msg.t === 'roster') roster = msg.players;
+  } else if (msg.t === 'roster') {
+    roster = msg.players;
+    matchHud.setPlayers(roster);
+  } else if (msg.t === 'game') {
+    matchHud.setGame(msg.game);
+    menu.allow(msg.game.host === myId);
+    if (!greeted) {
+      greeted = true;
+      menu.show(msg.game.host === myId);
+    }
+  } else if (msg.t === 'news') matchHud.onNews(msg.events);
+  else if (msg.t === 'radar') matchHud.drawRadar(msg.map, msg.blips);
   else if (msg.t === 'error') refused = msg.message;
   else if (msg.t === 'renderer') drawing = msg;
   else {
@@ -128,7 +149,10 @@ function onMessage(msg: ServerMessage): void {
 const keyboard = new Keyboard(
   window,
   (code) => {
-    if (code === 'KeyR') send({ t: 'reset' });
+    if (menu.key(code)) return;
+    if (code === 'KeyM') menu.show(true);
+    else if (code === 'KeyN') toggleSound();
+    else if (code === 'KeyR') send({ t: 'reset' });
     else if (code === 'KeyH') hud.classList.toggle('hidden');
     else if (code === 'KeyV' || code === 'KeyC') {
       if (code === 'KeyV') view.view = view.view === 'third' ? 'overhead' : 'third';
@@ -139,13 +163,17 @@ const keyboard = new Keyboard(
   },
   // Straight from the key event to the network: no frame or tick to wait for.
   () => {
-    const input = keyboard.state();
+    const input = steering();
     if (input.x === sent.x && input.y === sent.y) return;
     sendInput(input);
     waiting ??= { seq, at: performance.now() };
   },
 );
-setInterval(() => sendInput(keyboard.state()), INPUT_REPEAT_MS);
+/** The movement keys, unless they belong to the menu. */
+function steering(): InputState {
+  return menu.open ? { x: 0, y: 0 } : keyboard.state();
+}
+setInterval(() => sendInput(steering()), INPUT_REPEAT_MS);
 
 let statsAt = performance.now();
 setInterval(() => {
@@ -161,8 +189,7 @@ setInterval(() => {
       ? `drawn by ${drawing.drawnBy}  draw ${drawing.drawMs.toFixed(0)} ms  compress ${drawing.compressMs.toFixed(0)} ms`
       : 'drawn by …',
     ``,
-    `${roster.length} player${roster.length === 1 ? '' : 's'}`,
-    ...roster.map((p) => `${p.id === myId ? '▶' : ' '} ${p.team === 'red' ? '●' : '○'} ${p.name} (${p.team})`),
+    ...roster.map((p) => `${p.id === myId ? '▶' : ' '} ${p.team === 'red' ? '●' : '○'} ${p.name}${p.bot ? ' (computer)' : ''}`),
   ].join('\n');
   frames = 0;
   bytes = 0;

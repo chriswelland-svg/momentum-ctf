@@ -9,6 +9,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@game/game": "*",
     "@game/maps": "*",
     "@game/sim": "*",
     "lil-gui": "^0.21.0",

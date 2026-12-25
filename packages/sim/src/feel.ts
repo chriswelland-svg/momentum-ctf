@@ -12,6 +12,8 @@ export const TICK_RATE = 60;
 export const DT = 1 / TICK_RATE;
 /** Tile size in metres (40 px in the original's pixel units). */
 export const TILE = 0.4;
+/** Spike radius in metres (14 px). */
+export const SPIKE_RADIUS = 0.14;
 /** Ball radius in metres (19 px). A ball (0.38 m) just fits a 1-tile gap. */
 export const BALL_RADIUS = 0.19;
 

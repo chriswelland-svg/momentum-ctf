@@ -9,9 +9,10 @@ import * as THREE from 'three/webgpu';
 // pass, which nearly doubles the frame rate on a server without a graphics card. Both entry
 // points share the same scene classes.
 import { WebGLRenderer } from 'three';
-import { DT, Sim, TILE, parseAsciiMap, type SimEvent } from '@game/sim';
-import { FEEL_LAB } from '@game/maps';
-import { decodeSnapshot, type BallSnapshot, type FromRenderer, type Snapshot, type ToRenderer } from '@game/protocol';
+import { loadMap, type GameEvent } from '@game/game';
+import type { MapName } from '@game/maps';
+import { DT, Sim, TILE, type SimEvent } from '@game/sim';
+import { decodeSnapshot, type BallSnapshot, type FlagView, type FromRenderer, type Snapshot, type ToRenderer } from '@game/protocol';
 import { AutoScale } from './autoScale.ts';
 import { BallView } from './balls3d.ts';
 import { CameraRig, DEFAULT_CAMERA } from './cameraRig.ts';
@@ -19,6 +20,7 @@ import { FrameEncoder } from './frameEncoder.ts';
 import { JpegPool } from './jpegPool.ts';
 import { Samples } from './hud.ts';
 import { PixelReader } from './pixels.ts';
+import { Bursts, FlagView3D, buildFixtures, disposeTree } from './props3d.ts';
 import { Trail } from './trail.ts';
 import { LevelView, PALETTE, S, useCheapMaterials } from './world3d.ts';
 
@@ -42,6 +44,8 @@ interface ViewerEntry {
   /** Pictures drawn but still on their way back from the graphics card. */
   reading: number;
   ack: number;
+  /** Where their ball is, or was when it popped, render units. */
+  at: { x: number; z: number } | null;
 }
 
 function main(ws: WebSocket): void {
@@ -59,8 +63,6 @@ function main(ws: WebSocket): void {
   if (low) useCheapMaterials();
 
   // ---------- scene ----------
-  const map = parseAsciiMap('Feel Lab', FEEL_LAB);
-  const sim = new Sim(map); // only for the boost pads and feel numbers; it never steps
   const renderer = new WebGLRenderer({ antialias: !low, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(1);
   renderer.setSize(width, height);
@@ -76,22 +78,34 @@ function main(ws: WebSocket): void {
   const fog = new THREE.Fog(PALETTE.background, 1e4, 2e4);
   scene.fog = fog;
   scene.add(new THREE.HemisphereLight(0xc9d6ff, 0x1a1f2b, 0.9));
-  // One sun covering the whole map, so all players share a single shadow pass per frame.
   const sun = new THREE.DirectionalLight(0xffffff, 2.2);
-  const reach = Math.hypot(map.width, map.height) / 2 + 1;
   sun.castShadow = true;
   sun.shadow.mapSize.setScalar(low ? 1024 : 4096);
-  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 120 });
   sun.shadow.bias = -0.0005;
   sun.shadow.normalBias = 0.02;
-  sun.target.position.set(map.width / 2, 0, map.height / 2);
-  sun.position.copy(sun.target.position).add(new THREE.Vector3(-9, 22, 12).multiplyScalar(2));
   scene.add(sun, sun.target);
+  const bursts = new Bursts();
+  scene.add(bursts.mesh);
 
-  const level = new LevelView(map, sim.boosts);
-  scene.add(level.group);
+  /** The map being played. `sim` only supplies boost pads and feel numbers; it never steps. */
+  let world = buildWorld('feel-lab');
+  function buildWorld(name: MapName) {
+    const map = loadMap(name);
+    const sim = new Sim(map);
+    const level = new LevelView(map, sim.boosts);
+    const fixtures = buildFixtures(map);
+    scene.add(level.group, fixtures);
+    // One sun covering the whole map, so all players share a single shadow pass per frame.
+    const reach = Math.hypot(map.width, map.height) / 2 + 1;
+    Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 1, far: 120 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.target.position.set(map.width / 2, 0, map.height / 2);
+    sun.position.copy(sun.target.position).add(new THREE.Vector3(-9, 22, 12).multiplyScalar(2));
+    return { sim, level, fixtures };
+  }
 
   const balls = new Map<number, BallEntry>();
+  const flags: Array<{ view: FlagView3D; info: FlagView }> = [];
   const viewers = new Map<number, ViewerEntry>();
   const jpegs = new JpegPool();
 
@@ -100,10 +114,31 @@ function main(ws: WebSocket): void {
   /** When tick 0 would have arrived at the current pace; turns a time into a fractional tick. */
   let clockStart = NaN;
 
-  const onEvent = (e: SimEvent) => {
-    if (e.type === 'boost') level.flashPad(e.padIndex);
+  const onMap = (name: MapName) => {
+    disposeTree(world.level.group);
+    disposeTree(world.fixtures);
+    for (const b of balls.values()) b.view.dispose();
+    balls.clear();
+    onFlags([]);
+    latest = null;
+    world = buildWorld(name);
+    for (const v of viewers.values()) v.rig.reset();
+  };
+
+  const onFlags = (list: FlagView[]) => {
+    for (const f of flags.splice(0)) disposeTree(f.view.group);
+    for (const info of list) {
+      const view = new FlagView3D(info.team);
+      scene.add(view.group);
+      flags.push({ view, info });
+    }
+  };
+
+  const onEvent = (e: SimEvent | GameEvent) => {
+    if (e.type === 'pop') bursts.pop(e.x * S, e.y * S, e.team);
+    else if (e.type === 'boost') world.level.flashPad(e.padIndex);
     else if (e.type === 'wallHit') balls.get(e.ballId)?.view.impact(e.speed);
-    else {
+    else if (e.type === 'bump') {
       balls.get(e.a)?.view.impact(e.speed);
       balls.get(e.b)?.view.impact(e.speed);
     }
@@ -119,7 +154,11 @@ function main(ws: WebSocket): void {
     const present = new Set<number>();
     for (const b of s.balls) {
       present.add(b.id);
-      const entry = balls.get(b.id);
+      let entry = balls.get(b.id);
+      if (entry && entry.state.team !== b.team) {
+        entry.view.dispose();
+        entry = undefined;
+      }
       if (entry) {
         if (Math.hypot(b.x - entry.state.x, b.y - entry.state.y) > TELEPORT) entry.view.resetMotion();
         entry.state = b;
@@ -135,7 +174,7 @@ function main(ws: WebSocket): void {
       balls.delete(id);
     }
     s.boostCooldowns.forEach((cd, i) => {
-      const pad = sim.boosts[i];
+      const pad = world.sim.boosts[i];
       if (pad) pad.cooldown = cd;
     });
   };
@@ -153,7 +192,7 @@ function main(ws: WebSocket): void {
           autoScale.frameSent();
           ws.send(m);
         });
-        entry = { rig, trail, encoder, reading: 0, ack: 0 };
+        entry = { rig, trail, encoder, reading: 0, ack: 0, at: null };
         viewers.set(v.id, entry);
       }
       entry.rig.settings.view = v.view;
@@ -175,6 +214,8 @@ function main(ws: WebSocket): void {
     }
     const msg = JSON.parse(e.data) as ToRenderer;
     if (msg.t === 'viewers') onViewers(msg.viewers);
+    else if (msg.t === 'map') onMap(msg.map);
+    else if (msg.t === 'flags') onFlags(msg.flags);
     else if (msg.t === 'keyframe') viewers.get(msg.id)?.encoder.requestKeyFrame();
     else {
       for (const [id, ack] of msg.acks) {
@@ -216,27 +257,42 @@ function main(ws: WebSocket): void {
 
     // Draw the present: carry the newest state forward by the fraction of a tick since it was true.
     const ahead = clamp((now - clockStart) / TICK_MS - latest.tick, 0, 2) * DT;
+    drawn.clear();
     for (const [id, { view, state: b }] of balls) {
       const x = (b.x + b.vx * ahead) * S;
       const z = (b.y + b.vy * ahead) * S;
       view.update(x, z, b.angle + b.av * ahead, dt);
       drawn.set(id, { x, z });
     }
+    const { sim, level } = world;
     level.update(now / 1000, dt, sim.boosts, sim.feel.boostCooldownTicks);
+    bursts.update(dt);
+    for (const { view, info } of flags) {
+      const on = info.carrier === null ? undefined : drawn.get(info.carrier);
+      view.update(on ? on.x : info.x * S, on ? on.z : info.y * S, on !== undefined, now / 1000);
+    }
 
     for (const [id, viewer] of viewers) {
       const at = drawn.get(id);
       const ball = balls.get(id);
-      if (!at || !ball) continue;
-      const { vx, vy } = ball.state;
-      if (Math.hypot(vx, vy) > sim.feel.topSpeed * 1.15) viewer.trail.emit(at.x, 0.45, at.z);
       viewer.trail.update(dt);
-      viewer.rig.follow(at.x, at.z, vx * S, vy * S, dt);
+      if (at && ball) {
+        // Back somewhere else after popping: cut there instead of swooping across the map.
+        if (viewer.at && Math.hypot(at.x - viewer.at.x, at.z - viewer.at.z) > 4) viewer.rig.reset();
+        viewer.at = at;
+        const { vx, vy } = ball.state;
+        if (Math.hypot(vx, vy) > sim.feel.topSpeed * 1.15) viewer.trail.emit(at.x, 0.45, at.z);
+        viewer.rig.follow(at.x, at.z, vx * S, vy * S, dt);
+      } else {
+        // Popped: keep watching from there.
+        viewer.at ??= { x: world.sim.map.width / 2, z: world.sim.map.height / 2 };
+        viewer.rig.follow(viewer.at.x, viewer.at.z, 0, 0, dt);
+      }
     }
 
     renderer.shadowMap.needsUpdate = true; // once per frame, then reused for every player
     for (const [id, viewer] of viewers) {
-      if (!balls.has(id) || viewer.reading + viewer.encoder.inProgress >= maxInProgress) continue;
+      if (viewer.reading + viewer.encoder.inProgress >= maxInProgress) continue;
       for (const [other, v] of viewers) v.trail.mesh.visible = other === id;
       for (const [other, b] of balls) b.view.showMarker(other === id);
       [fog.near, fog.far] = viewer.rig.fog;
