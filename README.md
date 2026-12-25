@@ -30,10 +30,10 @@ Set these under **Environment variables** on the stack page. All are optional.
 | Variable | Default | Meaning |
 |---|---|---|
 | `HOST_PORT` | `8080` | port to open on your server |
-| `RENDER_WIDTH`, `RENDER_HEIGHT` | `1280`, `720` | largest picture size, up to 1920 × 1080 |
-| `RENDER_FPS` | `30` | pictures per second, up to 60 |
+| `RENDER_WIDTH`, `RENDER_HEIGHT` | automatic | largest picture size: `1920`, `1080` with a graphics card, `1280`, `720` without |
+| `RENDER_FPS` | automatic | pictures per second: `60` with a graphics card, `30` without |
 | `RENDER_QUALITY` | `auto` | `high` (smooth edges, shiny materials), `low`, or `auto`: high with a graphics card, low without |
-| `VIDEO_KBPS` | `4000` | video bandwidth per player on https and localhost |
+| `VIDEO_KBPS` | automatic | video bandwidth per player on https and localhost: `4000` for 720p at 30 fps, about `12000` for 1080p at 60 |
 
 ### Use a graphics card (Intel or AMD)
 
@@ -46,7 +46,7 @@ On TrueNAS, or if the stack won't deploy with the card, see the step-by-step gui
 
 ### What the server needs
 
-Drawing happens once per player, so players add up. A graphics card should carry many more players than the numbers below, though that hasn't been measured yet. Measured on a 4-core cloud machine **without** a graphics card, at the default 1280 × 720 and 30 fps:
+Drawing happens once per player, so players add up. A graphics card should carry many more players than the numbers below, though that hasn't been measured yet. Measured on a 4-core cloud machine **without** a graphics card, at the default 1280 × 720 and 30 fps (figures vary with the machine):
 
 | Players | Picture | Frame rate | Key press to picture (local) |
 |---|---|---|---|
@@ -55,11 +55,11 @@ Drawing happens once per player, so players add up. A graphics card should carry
 | 4 | 640 × 360 | 30 fps | about 90 ms |
 | 8 | 640 × 360 | 16 fps | about 200 ms |
 
-When the server can't keep up it lowers the picture size (to 75%, then 50%) to keep the motion smooth, and tries the full size again later. The HUD shows the current size and frame rate.
+When the server can't keep up it lowers the picture size step by step, down to half, to keep the motion smooth, and tries larger sizes again later. With a graphics card the processor is usually the limit, because it compresses every player's pictures: a 1080p picture took it 15–18 ms as JPEG and about 50 ms as vp8 on the machine above. So on a home network the plain `http://` address, which uses JPEG, gives the sharpest picture at 60 fps. The HUD shows the current size and frame rate.
 
 ### Playing over the internet
 
-Put the game behind https with your usual reverse proxy (Nginx Proxy Manager, Traefik, Caddy) and turn on WebSocket support for it. Besides being safer, https matters for bandwidth: browsers only allow real video decoding (vp8) on https or localhost pages. A plain `http://` address gets a series of JPEG pictures instead, up to about 10 Mbit/s per player, which is fine at home but heavy over the internet. There is no login: anyone with the address can join, up to 16 players.
+Put the game behind https with your usual reverse proxy (Nginx Proxy Manager, Traefik, Caddy) and turn on WebSocket support for it. Besides being safer, https matters for bandwidth: browsers only allow real video decoding (vp8) on https or localhost pages. A plain `http://` address gets a series of JPEG pictures instead, around 50 Mbit/s per player at 1080p and 60 fps, which is fine on a wired home network or good Wi-Fi but heavy over the internet. There is no login: anyone with the address can join, up to 16 players.
 
 ## Run it without Docker
 

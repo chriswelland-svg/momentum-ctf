@@ -22,20 +22,20 @@ describe('automatic picture size', () => {
 
   it('steps down until the frame rate holds, and no further', () => {
     const a = new AutoScale(30);
-    run(a, 0, 15, 2, (scale) => (scale > 0.8 ? 15 : 30));
-    expect(a.scale).toBe(0.75);
+    run(a, 0, 15, 2, (scale) => (scale > 0.9 ? 15 : 30));
+    expect(a.scale).toBeCloseTo(5 / 6);
   });
 
   it('tries the larger size again later, and keeps it if it works now', () => {
     const a = new AutoScale(30);
-    const t = run(a, 0, 10, 2, (scale) => (scale > 0.8 ? 15 : 30));
+    const t = run(a, 0, 10, 2, (scale) => (scale > 0.9 ? 15 : 30));
     run(a, t, 40, 2, () => 30);
     expect(a.scale).toBe(1);
   });
 
   it('goes back to full size when a player leaves', () => {
     const a = new AutoScale(30);
-    const t = run(a, 0, 10, 2, (scale) => (scale > 0.8 ? 15 : 30));
+    const t = run(a, 0, 10, 2, (scale) => (scale > 0.9 ? 15 : 30));
     a.update(t, 1);
     expect(a.scale).toBe(1);
   });

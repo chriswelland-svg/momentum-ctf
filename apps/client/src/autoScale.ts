@@ -1,5 +1,5 @@
 /** Picture size steps, as a fraction of the configured width and height. */
-const SCALES = [1, 0.75, 0.5];
+const SCALES = [1, 5 / 6, 2 / 3, 1 / 2]; // from 1080p: 900p, 720p, 540p
 const WINDOW_MS = 1500;
 /** Below this share of the wanted frame rate, the picture is too big for this machine. */
 const TOO_SLOW = 0.85;

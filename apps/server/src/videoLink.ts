@@ -1,5 +1,5 @@
-/** Frames sent but not yet reported as arrived before we stop sending: about 0.4 s at 30 fps. */
-const MAX_IN_FLIGHT = 12;
+/** Frames sent but not yet reported as arrived before we stop sending: a third of a second at 60 fps. */
+const MAX_IN_FLIGHT = 20;
 
 /**
  * Keeps one player's video live on a slow link. If frames pile up unacknowledged, skip

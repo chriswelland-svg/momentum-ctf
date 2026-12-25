@@ -263,4 +263,4 @@ export interface RendererStats {
   compressMs: number;
 }
 
-export type FromRenderer = { t: 'ready'; backend: string } | ({ t: 'stats' } & RendererStats) | { t: 'failed'; message: string };
+export type FromRenderer = { t: 'ready'; backend: string; width: number; height: number; fps: number } | ({ t: 'stats' } & RendererStats) | { t: 'failed'; message: string };

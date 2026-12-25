@@ -14,6 +14,7 @@ export interface RendererOptions {
   chromium?: string;
   /** Extra Chromium switches, for unusual graphics setups. */
   flags: string[];
+  /** 0 for any of these four: chosen to suit the graphics card, or the lack of one. */
   width: number;
   height: number;
   fps: number;
@@ -23,7 +24,7 @@ export interface RendererOptions {
 }
 
 export const DEFAULT_RENDERER: RendererOptions = {
-  flags: [], width: 1280, height: 720, fps: 30, bitrate: 4_000_000, quality: 'auto',
+  flags: [], width: 0, height: 0, fps: 0, bitrate: 0, quality: 'auto',
 };
 
 const CANDIDATES = [
@@ -125,7 +126,7 @@ export class RendererHost {
         this.child?.kill('SIGKILL');
       } else if (msg.t === 'stats') this.room.onRendererStats(msg);
       else {
-        const { width, height, fps } = this.opts;
+        const { width, height, fps } = msg;
         console.log(`Renderer ready: ${width}x${height} at up to ${fps} fps on ${msg.backend}`);
         this.restartDelay = 1000;
         this.ws = ws;

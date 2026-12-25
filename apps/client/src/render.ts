@@ -16,14 +16,15 @@ import { AutoScale } from './autoScale.ts';
 import { BallView } from './balls3d.ts';
 import { CameraRig, DEFAULT_CAMERA } from './cameraRig.ts';
 import { FrameEncoder } from './frameEncoder.ts';
+import { JpegPool } from './jpegPool.ts';
 import { Samples } from './hud.ts';
 import { PixelReader } from './pixels.ts';
 import { Trail } from './trail.ts';
 import { LevelView, PALETTE, S, useCheapMaterials } from './world3d.ts';
 
 const TICK_MS = DT * 1000;
-/** Per player. One being drawn while another is collected keeps the graphics card busy. */
-const MAX_READING = 2;
+/** How long a picture may take from drawing to sending, as a budget of frames in progress. */
+const PIPELINE_MS = 67;
 const STATS_MS = 2000;
 /** Balls that moved further than this between ticks (m) were teleported. */
 const TELEPORT = TILE * 2;
@@ -45,14 +46,16 @@ interface ViewerEntry {
 
 function main(ws: WebSocket): void {
   const params = new URLSearchParams(location.search);
-  const width = Number(params.get('w'));
-  const height = Number(params.get('h'));
-  const fps = Number(params.get('fps'));
-  const bitrate = Number(params.get('bitrate'));
-
   const gpu = gpuName();
+  const software = /swiftshader|llvmpipe|software/i.test(gpu);
   const quality = params.get('quality');
-  const low = quality === 'low' || (quality !== 'high' && /swiftshader|llvmpipe|software/i.test(gpu));
+  const low = quality === 'low' || (quality !== 'high' && software);
+  const width = Number(params.get('w')) || (software ? 1280 : 1920);
+  const height = Number(params.get('h')) || (software ? 720 : 1080);
+  const fps = Number(params.get('fps')) || (software ? 30 : 60);
+  // 4 Mbit/s for 720p at 30 fps. More pixels need more, but not in proportion.
+  const load = (width * height * fps) / (1280 * 720 * 30);
+  const bitrate = Number(params.get('bitrate')) || Math.round(4_000_000 * load ** 0.75);
   if (low) useCheapMaterials();
 
   // ---------- scene ----------
@@ -90,6 +93,7 @@ function main(ws: WebSocket): void {
 
   const balls = new Map<number, BallEntry>();
   const viewers = new Map<number, ViewerEntry>();
+  const jpegs = new JpegPool();
 
   // ---------- messages from the server ----------
   let latest: Snapshot | null = null;
@@ -144,7 +148,7 @@ function main(ws: WebSocket): void {
         rig.setAspect(width / height);
         const trail = new Trail();
         scene.add(trail.mesh);
-        const encoder = new FrameEncoder(v.id, v.codec, { ...size(), fps, bitrate }, (m, ms) => {
+        const encoder = new FrameEncoder(v.id, v.codec, jpegs, { ...size(), fps, bitrate }, (m, ms) => {
           compressMs.push(ms);
           autoScale.frameSent();
           ws.send(m);
@@ -189,6 +193,8 @@ function main(ws: WebSocket): void {
     return { width: fit(width), height: fit(height) };
   }
   const frameMs = 1000 / fps;
+  // Per player. Fewer leaves the hardware idle, more only adds delay.
+  const maxInProgress = Math.max(2, Math.round(PIPELINE_MS / frameMs));
   let nextFrame = 0;
   let last = performance.now();
   const drawMs = new Samples(60);
@@ -230,7 +236,7 @@ function main(ws: WebSocket): void {
 
     renderer.shadowMap.needsUpdate = true; // once per frame, then reused for every player
     for (const [id, viewer] of viewers) {
-      if (!balls.has(id) || viewer.encoder.busy || viewer.reading >= MAX_READING) continue;
+      if (!balls.has(id) || viewer.reading + viewer.encoder.inProgress >= maxInProgress) continue;
       for (const [other, v] of viewers) v.trail.mesh.visible = other === id;
       for (const [other, b] of balls) b.view.showMarker(other === id);
       [fog.near, fog.far] = viewer.rig.fog;
@@ -254,7 +260,7 @@ function main(ws: WebSocket): void {
     tell(ws, { t: 'stats', drawnBy: shortName(gpu), drawMs: drawMs.mean(), compressMs: compressMs.mean() });
   }, STATS_MS);
 
-  tell(ws, { t: 'ready', backend: `${gpu} (${low ? 'low' : 'high'} quality)` });
+  tell(ws, { t: 'ready', backend: `${gpu} (${low ? 'low' : 'high'} quality)`, width, height, fps });
 }
 
 function gpuName(): string {

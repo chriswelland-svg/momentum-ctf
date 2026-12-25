@@ -1,9 +1,10 @@
 /**
  * Game server: runs the multiplayer room, draws every player's view and streams it to them.
  *   PORT=8080            port for the page, the game and the video
- *   RENDER_WIDTH / RENDER_HEIGHT / RENDER_FPS   largest picture and rate (1280 x 720, 30)
+ *   RENDER_WIDTH / RENDER_HEIGHT / RENDER_FPS   largest picture and rate
+ *                        (1920 x 1080 at 60 with a graphics card, 1280 x 720 at 30 without)
  *   RENDER_QUALITY       auto | high | low; auto picks low when there is no graphics card
- *   VIDEO_KBPS           video bandwidth per player (4000)
+ *   VIDEO_KBPS           vp8 video bandwidth per player (chosen from size and rate)
  *   CHROMIUM_PATH        browser to draw with, if not found automatically
  *   CHROMIUM_FLAGS       extra switches for it, separated by spaces
  *   RENDER=off           no renderer; only for Feel Lab development
@@ -21,7 +22,7 @@ function number(name: string, fallback: number, min: number, max: number): numbe
   if (!raw) return fallback;
   const n = Number(raw);
   if (!Number.isInteger(n) || n < min || n > max) {
-    console.error(`${name}=${raw} is not a whole number from ${min} to ${max}; using ${fallback}.`);
+    console.error(`${name}=${raw} is not a whole number from ${min} to ${max}; using ${fallback || 'the automatic value'}.`);
     return fallback;
   }
   return n;
@@ -44,7 +45,7 @@ const renderer: RendererOptions = {
   width: even(number('RENDER_WIDTH', DEFAULT_RENDERER.width, 320, 1920)),
   height: even(number('RENDER_HEIGHT', DEFAULT_RENDERER.height, 180, 1080)),
   fps: number('RENDER_FPS', DEFAULT_RENDERER.fps, 5, 60),
-  bitrate: number('VIDEO_KBPS', DEFAULT_RENDERER.bitrate / 1000, 200, 50_000) * 1000,
+  bitrate: number('VIDEO_KBPS', 0, 200, 50_000) * 1000,
 };
 
 const server = await startServer({
