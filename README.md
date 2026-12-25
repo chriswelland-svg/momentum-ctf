@@ -37,6 +37,8 @@ Set these under **Environment variables** on the stack page. All are optional.
 
 ### Use a graphics card (Intel or AMD)
 
+On TrueNAS, or if the stack won't deploy with the card, see the step-by-step guide: [Using an AMD graphics card in Docker on TrueNAS](docs/truenas-amd-gpu.md). `scripts/gpu-check.sh` finds the values below for an AMD card.
+
 1. On the server run `stat -c %g /dev/dri/renderD128` and note the number.
 2. On the stack page add `docker-compose.gpu.yml` under **Additional paths**, and set the environment variable `RENDER_GID` to that number.
 3. If the server has more than one graphics device (`renderD128` and `renderD129`), also set `RENDER_DEVICE` to the one to use, for example `/dev/dri/renderD129`, and use its number in step 1. `ls -l /dev/dri/by-path` shows which is which: match the address to `lspci`.

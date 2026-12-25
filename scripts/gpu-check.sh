@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Finds out why the game isn't using an AMD graphics card. Run it on the Docker host as root.
 # It changes nothing: the only things it starts are short-lived test containers.
+# On a host without the game it still finds the card and the values to pass to a container.
+# Guide: docs/truenas-amd-gpu.md
 IMAGE=momentum-ctf:latest
 TEST=momentum-gpu-check
 say() { printf '\n== %s\n' "$*"; }
@@ -22,12 +24,21 @@ for d in /sys/class/drm/renderD*; do
 done
 if [ -z "$DEVICE" ]; then
   dmesg 2>/dev/null | grep -iE 'amdgpu|vfio' | tail -15
-  if lspci -nnk 2>/dev/null | grep -A3 '\[1002:' | grep -q 'in use: vfio-pci'; then
+  # Reserved cards are marked for vfio-pci even if that driver then failed to start.
+  reserved=
+  for pci in /sys/bus/pci/devices/*; do
+    [ "$(cat "$pci/vendor" 2>/dev/null)" = 0x1002 ] || continue
+    [ "$(basename "$(readlink -f "$pci/driver")")" = vfio-pci ] && reserved=1
+    [ "$(cat "$pci/driver_override" 2>/dev/null)" = vfio-pci ] && reserved=1
+    dmesg 2>/dev/null | grep -q "vfio-pci.*$(basename "$pci")" && reserved=1
+  done
+  if [ -n "$reserved" ]; then
     finish "TrueNAS has reserved the AMD card for virtual machines. Remove it from System > Advanced Settings > Isolated GPU Devices, then reboot."
   fi
   finish "The AMD driver has not made the card available. Send all of this output."
 fi
 GID=$(stat -c %g "$DEVICE")
+echo "For the container: RENDER_DEVICE=$DEVICE RENDER_GID=$GID"
 
 say "What the running game was given"
 ID=$(docker ps -q --filter "ancestor=$IMAGE" | head -1)
@@ -40,7 +51,8 @@ if [ -n "$ID" ]; then
 else
   echo "no running container uses $IMAGE"
 fi
-docker image inspect "$IMAGE" >/dev/null 2>&1 || finish "The image $IMAGE is not here. Deploy the stack once, then run this again."
+docker image inspect "$IMAGE" >/dev/null 2>&1 ||
+  finish "The host has the card: RENDER_DEVICE=$DEVICE RENDER_GID=$GID. To test the game on it too, deploy its stack once and run this again."
 
 # Start the game directly on the card and print what it draws with.
 try() {
