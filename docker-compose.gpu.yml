@@ -1,8 +1,9 @@
 # Add this file as well to draw on an Intel or AMD graphics card (Portainer: "Additional paths").
-# RENDER_GID must be the group that owns the card on the host: stat -c %g /dev/dri/renderD128
+# RENDER_DEVICE is the card. Only that one is passed in, so a server with two can't use the wrong one.
+# RENDER_GID is the group that owns it on the host: stat -c %g /dev/dri/renderD128
 services:
   momentum-ctf:
     devices:
-      - /dev/dri:/dev/dri
+      - "${RENDER_DEVICE:-/dev/dri/renderD128}:${RENDER_DEVICE:-/dev/dri/renderD128}"
     group_add:
       - "${RENDER_GID:?set it to the output of stat -c %g /dev/dri/renderD128}"
