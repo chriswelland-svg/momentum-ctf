@@ -10,6 +10,7 @@ import {
   encodeInput,
   type ClientMessage,
   type PlayerInfo,
+  type RendererStats,
   type ServerMessage,
   type VideoCodec,
   type VideoFrameMessage,
@@ -38,6 +39,7 @@ const stats = document.getElementById('stats')!;
 let ws: WebSocket | null = null;
 let myId: number | null = null;
 let roster: PlayerInfo[] = [];
+let drawing: RendererStats | null = null;
 let refused = '';
 let rtt = NaN;
 let bytes = 0;
@@ -116,6 +118,7 @@ function onMessage(msg: ServerMessage): void {
     setBanner('Waiting for the server to draw the first picture…');
   } else if (msg.t === 'roster') roster = msg.players;
   else if (msg.t === 'error') refused = msg.message;
+  else if (msg.t === 'renderer') drawing = msg;
   else {
     const sample = performance.now() - msg.c;
     rtt = Number.isNaN(rtt) ? sample : rtt * 0.8 + sample * 0.2;
@@ -154,6 +157,9 @@ setInterval(() => {
     `rendered on the server  ${screen.width}×${screen.height}  ${(frames / seconds).toFixed(0)} fps`,
     `video ${screen.codec}  ${((bytes * 8) / 1e6 / seconds).toFixed(1)} Mbit/s`,
     `ping ${fmt(rtt)} ms   key→picture ${fmt(latency.mean())} ms`,
+    drawing
+      ? `drawn by ${drawing.drawnBy}  draw ${drawing.drawMs.toFixed(0)} ms  compress ${drawing.compressMs.toFixed(0)} ms`
+      : 'drawn by …',
     ``,
     `${roster.length} player${roster.length === 1 ? '' : 's'}`,
     ...roster.map((p) => `${p.id === myId ? '▶' : ' '} ${p.team === 'red' ? '●' : '○'} ${p.name} (${p.team})`),

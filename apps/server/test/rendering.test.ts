@@ -62,11 +62,12 @@ const built = existsSync(join(DEFAULT_STATIC_ROOT, 'render.html'));
 
 // Needs a browser and `npm run build`; CI has both.
 describe.skipIf(!browser || !built)('server-side rendering', () => {
-  it('draws the game and streams it, and shows the effect of a key press', async () => {
+  // The two qualities copy pictures out differently, so check both.
+  it.each(['low', 'high'] as const)('draws the game in %s quality and streams it', async (quality) => {
     const server = await startServer({
       port: 0,
       staticRoot: DEFAULT_STATIC_ROOT,
-      renderer: { ...DEFAULT_RENDERER, chromium: browser, width: 320, height: 180, fps: 15 },
+      renderer: { ...DEFAULT_RENDERER, chromium: browser, quality, width: 320, height: 180, fps: 15 },
     });
     try {
       const watch = (codec: VideoCodec) => {
@@ -92,6 +93,8 @@ describe.skipIf(!browser || !built)('server-side rendering', () => {
       await expect.poll(() => enough(jpeg) && enough(vp8), { timeout: 40_000, interval: 100 }).toBe(true);
 
       expect([...jpeg[0]!.data.subarray(0, 2)]).toEqual([0xff, 0xd8]); // a JPEG file
+      // A blank picture compresses to about 1 KB, the game to several times that.
+      expect(jpeg.at(-1)!.data.byteLength).toBeGreaterThan(2500);
       expect(vp8[0]!.key).toBe(true);
       expect([...vp8[0]!.data.subarray(3, 6)]).toEqual([0x9d, 0x01, 0x2a]); // vp8 key frame start code
       expect(vp8.some((f) => !f.key)).toBe(true);

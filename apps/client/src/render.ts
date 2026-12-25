@@ -16,11 +16,15 @@ import { AutoScale } from './autoScale.ts';
 import { BallView } from './balls3d.ts';
 import { CameraRig, DEFAULT_CAMERA } from './cameraRig.ts';
 import { FrameEncoder } from './frameEncoder.ts';
+import { Samples } from './hud.ts';
 import { PixelReader } from './pixels.ts';
 import { Trail } from './trail.ts';
 import { LevelView, PALETTE, S, useCheapMaterials } from './world3d.ts';
 
 const TICK_MS = DT * 1000;
+/** Per player. One being drawn while another is collected keeps the graphics card busy. */
+const MAX_READING = 2;
+const STATS_MS = 2000;
 /** Balls that moved further than this between ticks (m) were teleported. */
 const TELEPORT = TILE * 2;
 
@@ -34,6 +38,8 @@ interface ViewerEntry {
   rig: CameraRig;
   trail: Trail;
   encoder: FrameEncoder;
+  /** Pictures drawn but still on their way back from the graphics card. */
+  reading: number;
   ack: number;
 }
 
@@ -138,11 +144,12 @@ function main(ws: WebSocket): void {
         rig.setAspect(width / height);
         const trail = new Trail();
         scene.add(trail.mesh);
-        const encoder = new FrameEncoder(v.id, v.codec, { ...size(), fps, bitrate }, (m) => {
+        const encoder = new FrameEncoder(v.id, v.codec, { ...size(), fps, bitrate }, (m, ms) => {
+          compressMs.push(ms);
           autoScale.frameSent();
           ws.send(m);
         });
-        entry = { rig, trail, encoder, ack: 0 };
+        entry = { rig, trail, encoder, reading: 0, ack: 0 };
         viewers.set(v.id, entry);
       }
       entry.rig.settings.view = v.view;
@@ -184,9 +191,12 @@ function main(ws: WebSocket): void {
   const frameMs = 1000 / fps;
   let nextFrame = 0;
   let last = performance.now();
+  const drawMs = new Samples(60);
+  const compressMs = new Samples(60);
   const drawn = new Map<number, { x: number; z: number }>();
 
   const drawFrame = () => {
+    pixels.collect();
     const now = performance.now();
     if (autoScale.update(now, viewers.size)) {
       const { width: w, height: h } = size();
@@ -220,16 +230,29 @@ function main(ws: WebSocket): void {
 
     renderer.shadowMap.needsUpdate = true; // once per frame, then reused for every player
     for (const [id, viewer] of viewers) {
-      if (!balls.has(id) || viewer.encoder.busy) continue;
+      if (!balls.has(id) || viewer.encoder.busy || viewer.reading >= MAX_READING) continue;
       for (const [other, v] of viewers) v.trail.mesh.visible = other === id;
       for (const [other, b] of balls) b.view.showMarker(other === id);
       [fog.near, fog.far] = viewer.rig.fog;
+      const started = performance.now();
+      const { ack } = viewer;
       renderer.render(scene, viewer.rig.camera);
-      viewer.encoder.encode(pixels.read(), viewer.ack);
+      viewer.reading++;
+      pixels.request((picture) => {
+        viewer.reading--;
+        drawMs.push(performance.now() - started);
+        // Drawn just before the size changed: the video has already moved on.
+        if (picture.width === size().width) viewer.encoder.encode(picture, ack);
+      });
     }
   };
   // Not requestAnimationFrame: nothing is on a screen here, so its pace means nothing.
   setInterval(drawFrame, 4);
+
+  setInterval(() => {
+    if (viewers.size === 0 || drawMs.count === 0 || compressMs.count === 0) return;
+    tell(ws, { t: 'stats', drawnBy: shortName(gpu), drawMs: drawMs.mean(), compressMs: compressMs.mean() });
+  }, STATS_MS);
 
   tell(ws, { t: 'ready', backend: `${gpu} (${low ? 'low' : 'high'} quality)` });
 }
@@ -241,6 +264,11 @@ function gpuName(): string {
   const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
   gl.getExtension('WEBGL_lose_context')?.loseContext();
   return name;
+}
+
+/** "ANGLE (AMD, AMD Radeon RX 580 Series (polaris10, …), OpenGL …)" → "AMD Radeon RX 580 Series". */
+function shortName(gpu: string): string {
+  return (/^ANGLE \([^,]*, ([^(,]*)/.exec(gpu)?.[1] ?? gpu).trim();
 }
 
 function tell(ws: WebSocket, msg: FromRenderer): void {

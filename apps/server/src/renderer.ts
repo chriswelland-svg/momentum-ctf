@@ -123,7 +123,8 @@ export class RendererHost {
       if (msg.t === 'failed') {
         console.error(`Renderer failed: ${msg.message}`);
         this.child?.kill('SIGKILL');
-      } else {
+      } else if (msg.t === 'stats') this.room.onRendererStats(msg);
+      else {
         const { width, height, fps } = this.opts;
         console.log(`Renderer ready: ${width}x${height} at up to ${fps} fps on ${msg.backend}`);
         this.restartDelay = 1000;

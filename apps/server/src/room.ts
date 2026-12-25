@@ -11,6 +11,7 @@ import {
   type BallSnapshot,
   type ClientMessage,
   type PlayerInfo,
+  type RendererStats,
   type ServerMessage,
   type VideoCodec,
   type Viewer,
@@ -93,6 +94,11 @@ export class Room {
     // A new renderer starts new video streams, so old frames in flight no longer count.
     for (const p of this.players.values()) p.video?.link.restart();
     feed?.viewers(this.viewers);
+  }
+
+  /** Pass on what draws the game and how fast, for the players' HUD. */
+  onRendererStats({ drawnBy, drawMs, compressMs }: RendererStats): void {
+    for (const p of this.players.values()) if (p.video) send(p.conn, { t: 'renderer', drawnBy, drawMs, compressMs });
   }
 
   /** Pass a rendered frame on to the player it was drawn for. */

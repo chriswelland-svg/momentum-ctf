@@ -40,7 +40,7 @@ Set these under **Environment variables** on the stack page. All are optional.
 1. On the server run `stat -c %g /dev/dri/renderD128` and note the number.
 2. On the stack page add `docker-compose.gpu.yml` under **Additional paths**, and set the environment variable `RENDER_GID` to that number.
 3. If the server has more than one graphics device (`renderD128` and `renderD129`), also set `RENDER_DEVICE` to the one to use, for example `/dev/dri/renderD129`, and use its number in step 1. `ls -l /dev/dri/by-path` shows which is which: match the address to `lspci`.
-4. After deploying, the container log says what it draws on: `Renderer ready: … on ANGLE (Intel, …)`. If it says `llvmpipe`, it is still using the CPU.
+4. After deploying, join the game: the HUD's `drawn by` line names the card, and says how long drawing and compressing each picture take. `llvmpipe` means it is still using the CPU.
 
 ### What the server needs
 

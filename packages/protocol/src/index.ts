@@ -8,7 +8,7 @@
  */
 import type { Axis, Feel, InputState, SimEvent, Team } from '@game/sim';
 
-export const PROTOCOL_VERSION = 2;
+export const PROTOCOL_VERSION = 3;
 /** Server sends a snapshot every this many ticks (60 Hz / 3 = 20 Hz). */
 export const SNAPSHOT_EVERY_TICKS = 3;
 
@@ -238,7 +238,8 @@ export type ServerMessage =
   | { t: 'welcome'; id: number; team: Team; map: string; feel: Feel; tickRate: number; version: number }
   | { t: 'roster'; players: PlayerInfo[] }
   | { t: 'pong'; c: number }
-  | { t: 'error'; message: string };
+  | { t: 'error'; message: string }
+  | ({ t: 'renderer' } & RendererStats);
 
 // ---------- server ↔ its renderer (loopback only) ----------
 
@@ -254,4 +255,12 @@ export type ToRenderer =
   | { t: 'tick'; acks: Array<[id: number, ack: number]>; events: SimEvent[] }
   | { t: 'keyframe'; id: number };
 
-export type FromRenderer = { t: 'ready'; backend: string } | { t: 'failed'; message: string };
+/** What draws the game and how long each step takes, so a slow server can be diagnosed from the HUD. */
+export interface RendererStats {
+  drawnBy: string;
+  /** From starting a picture to having its pixels, ms. */
+  drawMs: number;
+  compressMs: number;
+}
+
+export type FromRenderer = { t: 'ready'; backend: string } | ({ t: 'stats' } & RendererStats) | { t: 'failed'; message: string };

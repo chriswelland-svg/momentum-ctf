@@ -1,6 +1,6 @@
 import { encodeFrame, type VideoCodec } from '@game/protocol';
 import type { JpegJob } from './jpegWorker.ts';
-import type { PixelReader } from './pixels.ts';
+import type { Picture } from './pixels.ts';
 
 export interface VideoSettings {
   width: number;
@@ -8,8 +8,6 @@ export interface VideoSettings {
   fps: number;
   bitrate: number;
 }
-
-type ImageDataLike = ReturnType<PixelReader['read']>;
 
 const JPEG_QUALITY = 0.75;
 /** Frames drawn but not yet compressed before we skip one: more would only add delay. */
@@ -31,12 +29,13 @@ export class FrameEncoder {
     private readonly viewer: number,
     codec: VideoCodec,
     private readonly settings: VideoSettings,
-    private readonly send: (message: Uint8Array<ArrayBuffer>) => void,
+    /** Also told how long compressing took, ms. */
+    private readonly send: (message: Uint8Array<ArrayBuffer>, ms: number) => void,
   ) {
     if (codec === 'jpeg') {
       this.jpeg = new Worker(new URL('./jpegWorker.ts', import.meta.url), { type: 'module' });
       this.jpeg.onmessage = (e: MessageEvent<ArrayBuffer>) => {
-        this.deliver(new Uint8Array(e.data), true, this.pending.shift()?.ack ?? 0);
+        this.deliver(new Uint8Array(e.data), true, this.pending.shift());
       };
       return;
     }
@@ -44,9 +43,9 @@ export class FrameEncoder {
       output: (chunk) => {
         const data = new Uint8Array(chunk.byteLength);
         chunk.copyTo(data);
-        const ack = this.pending.find((p) => p.at === chunk.timestamp)?.ack ?? 0;
+        const job = this.pending.find((p) => p.at === chunk.timestamp);
         this.pending = this.pending.filter((p) => p.at > chunk.timestamp);
-        this.deliver(data, chunk.type === 'key', ack);
+        this.deliver(data, chunk.type === 'key', job);
       },
       error: (e) => {
         throw e; // reported to the server, which restarts the renderer
@@ -72,14 +71,14 @@ export class FrameEncoder {
     this.wantKey = true;
   }
 
-  /** Copies the pixels before returning. */
-  encode({ data, width, height }: ImageDataLike, ack: number): void {
+  /** Takes over the picture's memory. */
+  encode({ data, width, height }: Picture, ack: number): void {
+    if (this.closed) return;
     const at = now();
     this.pending.push({ at, ack });
     if (this.jpeg) {
-      const pixels = data.slice();
-      const job: JpegJob = { pixels, width, height, quality: JPEG_QUALITY };
-      this.jpeg.postMessage(job, [pixels.buffer]);
+      const job: JpegJob = { pixels: data, width, height, quality: JPEG_QUALITY };
+      this.jpeg.postMessage(job, [data.buffer]);
       return;
     }
     const frame = new VideoFrame(data, {
@@ -102,9 +101,10 @@ export class FrameEncoder {
     this.wantKey = true;
   }
 
-  private deliver(data: Uint8Array, key: boolean, ack: number): void {
+  private deliver(data: Uint8Array, key: boolean, job = { at: now(), ack: 0 }): void {
     if (this.closed) return;
-    this.send(encodeFrame({ viewer: this.viewer, seq: ++this.seq, ack, key, data }));
+    const message = encodeFrame({ viewer: this.viewer, seq: ++this.seq, ack: job.ack, key, data });
+    this.send(message, (now() - job.at) / 1000);
   }
 }
 
